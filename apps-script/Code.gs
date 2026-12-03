@@ -1,0 +1,460 @@
+/**
+ * MI PANEL — Lector de Gmail + notificador push
+ * ------------------------------------------------------------
+ * Instálalo en CADA cuenta de Google que quieras leer (script.google.com → Nuevo proyecto).
+ *  - En la cuenta donde llegan las alertas de Bancolombia:  LEER_BANCO: true
+ *  - En la cuenta donde llegan las invitaciones a reuniones: LEER_REUNIONES: true
+ *  - En UNA sola de ellas (la que quieras):                 NOTIFICADOR: true  (envía los avisos push)
+ * Luego ejecuta la función  instalar()  una vez y acepta los permisos.
+ * Corre solo cada minuto, aunque tengas el PC apagado. Funciona aunque borres los correos
+ * (los busca también en la Papelera).
+ */
+const CONFIG = {
+  PROJECT_ID: 'TU-PROYECTO-FIREBASE',      // Consola Firebase → Configuración del proyecto → ID del proyecto
+  UID: 'TU-ID-DE-USUARIO',                 // En la app: Ajustes → "Tu ID de usuario" → Copiar
+  APP_URL: 'https://TU-USUARIO.github.io/mi-panel/',
+
+  LEER_BANCO: true,
+  LEER_REUNIONES: false,
+  NOTIFICADOR: false,
+
+  CUENTA_BANCO: 'Bancolombia',             // Nombre de la cuenta en la app donde se registran los movimientos
+  RECORDATORIO_REUNION_MIN: 15,            // Aviso por defecto antes de cada reunión
+  ZONA: 'America/Bogota',
+  DIAS_ATRAS: 3,                           // Cuántos días hacia atrás revisar (correos que no se hayan procesado)
+  CADA_MINUTOS: 1                          // 1 = casi tiempo real. Si Google avisa "Service using too much computer time", usa 5
+};
+// La llave de la cuenta de servicio (JSON) va en: Configuración del proyecto (⚙️) → Propiedades del script → SA_KEY
+
+// ======================================================================
+// Instalación
+// ======================================================================
+function instalar() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('ejecutar').timeBased().everyMinutes(CONFIG.CADA_MINUTOS).create();
+  ejecutar();
+  Logger.log('✅ Instalado. Se ejecutará cada ' + CONFIG.CADA_MINUTOS + ' min. Revisa en la app: Ajustes → Lectura de correos.');
+}
+function desinstalar() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  Logger.log('Detenido.');
+}
+
+function ejecutar() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  const modulos = [];
+  let error = '';
+  try {
+    if (CONFIG.LEER_BANCO) { modulos.push('Banco'); leerBanco_(); }
+    if (CONFIG.LEER_REUNIONES) { modulos.push('Reuniones'); leerReuniones_(); }
+    if (CONFIG.NOTIFICADOR) { modulos.push('Avisos'); notificar_(); }
+  } catch (e) {
+    error = String(e && e.message || e).slice(0, 200);
+    console.error(e);
+  } finally {
+    try { reportarEstado_(modulos, error); } catch (e2) { console.error(e2); }
+    lock.releaseLock();
+  }
+}
+
+// ======================================================================
+// 1) Alertas de Bancolombia → movimientos
+// ======================================================================
+/** Busca hilos y devuelve solo los que tienen mensajes nuevos desde la última revisión (ahorra cuota de Gmail). */
+function hilosNuevos_(clave, consulta) {
+  const props = PropertiesService.getScriptProperties();
+  const ultima = Number(props.getProperty('ult_' + clave)) || 0;
+  const inicio = Date.now();
+  const hilos = GmailApp.search(consulta, 0, 50).filter(function (th) { return th.getLastMessageDate().getTime() > ultima - 15 * 60000; });
+  return { hilos: hilos, listo: function () { props.setProperty('ult_' + clave, String(inicio)); } };
+}
+
+function leerBanco_() {
+  const r = hilosNuevos_('banco', 'in:anywhere from:(notificacionesbancolombia.com) newer_than:' + CONFIG.DIAS_ATRAS + 'd');
+  r.hilos.forEach(function (th) {
+    th.getMessages().forEach(function (msg) {
+      const id = msg.getId();
+      if (yaProcesado_(id)) return;
+      const texto = msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' ');
+      const mov = parseBancolombia(texto, msg.getDate().getTime());
+      if (mov) {
+        const doc = {
+          fecha: mov.fecha, tipo: mov.tipo, monto: mov.monto, concepto: mov.concepto,
+          cuenta: CONFIG.CUENTA_BANCO, categoria: '', fuente: 'gmail', revisar: true, creado: Date.now()
+        };
+        crearDoc_('movimientos', 'gm_' + id, doc);
+      }
+      marcarProcesado_(id);
+    });
+  });
+  r.listo();
+}
+
+/**
+ * Extrae monto, tipo (ingreso/gasto), concepto y fecha de una alerta de Bancolombia.
+ * Devuelve null si el correo no es un movimiento (p. ej. publicidad).
+ */
+function parseBancolombia(textoCompleto, fechaCorreo) {
+  const plano = String(textoCompleto).replace(/\s+/g, ' ');
+  const m0 = plano.match(/Bancolombia:\s*(.+?)(?=\s*(?:Si tienes dudas|¿Tienes dudas|¿Dudas|Dudas al|Con llaves|Con c[oó]digo QR|Estamos cerca|Icon|icon1)|$)/i);
+  const t = (m0 ? m0[1] : plano).trim();
+  const montoM = t.match(/\$\s?([\d.,]+\d)/);
+  if (!montoM) return null;
+  const monto = parseMonto(montoM[1]);
+  if (!monto) return null;
+
+  let tipo = null, concepto = '', m;
+  const N = '\\$\\s?[\\d.,]+';
+  if ((m = t.match(/recibiste una transferencia de (.+?) por \$/i))) { tipo = 'ingreso'; concepto = 'Transferencia de ' + m[1]; }
+  else if ((m = t.match(new RegExp('recibiste un pago (?:por ' + N + ' )?de (.+?)(?: a tu cuenta| en tu cuenta|,|$)', 'i')))) { tipo = 'ingreso'; concepto = 'Pago de ' + m[1]; }
+  else if ((m = t.match(new RegExp('(?:te consignaron|consignaron|recibiste)\\s*' + N + '(?:.*? de (.+?)(?: en | a |,|$))?', 'i')))) { tipo = 'ingreso'; concepto = m[1] ? 'Consignación de ' + m[1] : 'Consignación recibida'; }
+  else if ((m = t.match(new RegExp('compraste ' + N + ' en (.+?)(?: con tu| desde|,|$)', 'i')))) { tipo = 'gasto'; concepto = 'Compra en ' + m[1]; }
+  else if ((m = t.match(new RegExp('pagaste ' + N + ' por c[oó]digo QR.*?\\b(?:a la llave|a) (\\S+)', 'i')))) { tipo = 'gasto'; concepto = 'Pago QR a llave ' + m[1]; }
+  else if ((m = t.match(new RegExp('pagaste ' + N + ' (?:a|en) (.+?)(?: desde| con tu|,|$)', 'i')))) { tipo = 'gasto'; concepto = 'Pago a ' + m[1]; }
+  else if ((m = t.match(new RegExp('transferiste ' + N + '.*? a (?:la cuenta|la llave|tu cuenta|) ?\\*?([\\w@.]+)', 'i')))) { tipo = 'gasto'; concepto = 'Transferencia a ' + (/^\d/.test(m[1]) ? 'cuenta *' : '') + m[1]; }
+  else if (/retiraste|retiro/i.test(t)) { tipo = 'gasto'; concepto = 'Retiro de efectivo'; }
+  else if (/compraste|pagaste|transferiste|pago de|d[eé]bito|cobro|avance/i.test(t)) { tipo = 'gasto'; concepto = t.slice(0, 60); }
+  else if (/recibiste|abono|consignaci|reintegro|devoluci/i.test(t)) { tipo = 'ingreso'; concepto = t.slice(0, 60); }
+  if (!tipo) return null;
+
+  concepto = tituloBonito_(concepto.replace(/[.,;]+$/, '').trim()).slice(0, 80);
+  // Fecha y hora (acepta 30/11/2026, 30/11/26 y el formato invertido "el 13:21 a las 09/11/2026")
+  let fecha = fechaCorreo;
+  const d = t.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  const h = t.match(/(\d{1,2}):(\d{2})/);
+  if (d) {
+    let y = +d[3]; if (y < 100) y += 2000;
+    fecha = bogotaMs_(y, +d[2], +d[1], h ? +h[1] : 12, h ? +h[2] : 0);
+    if (Math.abs(fecha - fechaCorreo) > 3 * 864e5) fecha = fechaCorreo; // por si el banco mezcla día/mes
+  }
+  return { tipo: tipo, monto: monto, concepto: concepto, fecha: fecha };
+}
+
+/** "$16.426,00" | "$33,500.00" | "$3,085,500.00" | "16426" → número */
+function parseMonto(s) {
+  s = String(s).replace(/[^\d.,]/g, '');
+  const last = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+  const decs = last >= 0 ? s.length - last - 1 : 0;
+  if (last >= 0 && decs > 0 && decs <= 2) return Number(s.slice(0, last).replace(/[.,]/g, '') + '.' + s.slice(last + 1));
+  return Number(s.replace(/[.,]/g, ''));
+}
+
+function tituloBonito_(s) {
+  // Pone en "Tipo Título" las palabras en MAYÚSCULAS (nombres de comercios y personas)
+  return s.replace(/(^|[^A-Za-zÁÉÍÓÚÑáéíóúñ])([A-ZÁÉÍÓÚÑ]{3,}(?:\s+[A-ZÁÉÍÓÚÑ]{2,})*)(?![A-Za-zÁÉÍÓÚÑáéíóúñ])/g, function (_, pre, w) {
+    return pre + w.toLowerCase().replace(/(^|\s)(\S)/g, function (__, a, b) { return a + b.toUpperCase(); });
+  });
+}
+
+// Colombia no tiene horario de verano: UTC-5 fijo
+function bogotaMs_(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h + 5, mi); }
+
+// ======================================================================
+// 2) Invitaciones de Google Calendar → reuniones
+// ======================================================================
+function leerReuniones_() {
+  const miCorreo = (Session.getActiveUser().getEmail() || '').toLowerCase();
+  const r = hilosNuevos_('reuniones', 'in:anywhere filename:ics newer_than:' + Math.max(CONFIG.DIAS_ATRAS, 7) + 'd');
+  r.hilos.forEach(function (th) {
+    th.getMessages().forEach(function (msg) {
+      const id = msg.getId();
+      if (yaProcesado_(id)) return;
+      msg.getAttachments().forEach(function (att) {
+        const name = (att.getName() || '').toLowerCase();
+        if (!/\.ics$/.test(name) && !/calendar/.test(att.getContentType())) return;
+        const cal = parseIcs(att.getDataAsString('UTF-8'));
+        if (!/^(REQUEST|PUBLISH|CANCEL|)$/.test(cal.method)) return; // ignora respuestas (REPLY)
+        cal.eventos.forEach(function (ev) { guardarReunion_(ev, cal.method, miCorreo); });
+      });
+      marcarProcesado_(id);
+    });
+  });
+  r.listo();
+}
+
+function guardarReunion_(ev, method, miCorreo) {
+  if (!ev.uid || !ev.inicio) return;
+  const docId = 'ics_' + ev.uid.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
+  const cancelada = method === 'CANCEL' || ev.status === 'CANCELLED';
+  const yo = ev.invitados.filter(function (i) { return i.email && i.email.toLowerCase() === miCorreo; })[0];
+  const datos = {
+    titulo: ev.titulo || '(Sin título)', inicio: ev.inicio, fin: ev.fin || ev.inicio + 3600000,
+    lugar: ev.lugar || '', meet: ev.meet || '', descripcion: ev.descripcion || '',
+    organizador: ev.organizador || '', invitados: ev.invitados.map(function (i) { return { nombre: i.nombre || i.email, email: i.email, estado: i.estado }; }),
+    estado: cancelada ? 'cancelada' : 'confirmada', fuente: 'gmail', cuentaCorreo: miCorreo, miEstado: yo ? yo.estado : '', secuencia: ev.secuencia || 0,
+    actualizado: Date.now()
+  };
+  const at = ev.inicio - CONFIG.RECORDATORIO_REUNION_MIN * 60000;
+  const campos = Object.keys(datos);
+  if (!cancelada && at > Date.now()) { datos.remindAt = at; campos.push('remindAt'); }
+  else campos.push('remindAt'); // sin valor = se borra (no avisar reuniones canceladas o pasadas)
+  // Si editaste la reunión en la app, se respetan tus cambios: solo se actualiza la cancelación y quién asiste.
+  const actual = req_('get', base_() + '/reuniones/' + encodeURIComponent(docId));
+  const editada = actual.json && actual.json.fields && actual.json.fields.editadoManual && actual.json.fields.editadoManual.booleanValue;
+  const finales = editada ? campos.filter(function (c) { return ['invitados', 'miEstado', 'actualizado', 'secuencia'].indexOf(c) >= 0 || (c === 'estado' && cancelada) || (c === 'remindAt' && cancelada); }) : campos;
+  // Solo actualiza los campos del correo: tus notas y pendientes de la reunión se conservan.
+  actualizarDoc_('reuniones', docId, datos, finales);
+}
+
+/** Lee un archivo .ics (iCalendar) y devuelve { method, eventos: [...] } */
+function parseIcs(txt) {
+  const lines = String(txt).replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
+  const out = { method: '', eventos: [] };
+  let ev = null;
+  const unesc = function (v) { return v.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\\\/g, '\\'); };
+  lines.forEach(function (line) {
+    if (!line) return;
+    // separa "NOMBRE;PARAM=..:VALOR" en el primer ":" que no esté entre comillas
+    let i = 0, q = false;
+    for (; i < line.length; i++) { const c = line[i]; if (c === '"') q = !q; else if (c === ':' && !q) break; }
+    const left = line.slice(0, i), value = line.slice(i + 1);
+    const parts = left.split(';'); const name = parts[0].toUpperCase();
+    const params = {}; parts.slice(1).forEach(function (p) { const k = p.split('='); params[k[0].toUpperCase()] = (k[1] || '').replace(/^"|"$/g, ''); });
+    if (name === 'METHOD' && !ev) out.method = value.trim().toUpperCase();
+    else if (name === 'BEGIN' && value === 'VEVENT') ev = { invitados: [] };
+    else if (name === 'END' && value === 'VEVENT') { if (ev) out.eventos.push(ev); ev = null; }
+    else if (ev) {
+      switch (name) {
+        case 'UID': ev.uid = value.trim(); break;
+        case 'SUMMARY': ev.titulo = unesc(value).trim(); break;
+        case 'DTSTART': ev.inicio = icsFecha_(value, params); ev.todoElDia = params.VALUE === 'DATE'; break;
+        case 'DTEND': ev.fin = icsFecha_(value, params); break;
+        case 'STATUS': ev.status = value.trim().toUpperCase(); break;
+        case 'SEQUENCE': ev.secuencia = Number(value) || 0; break;
+        case 'X-GOOGLE-CONFERENCE': ev.meet = value.trim(); break;
+        case 'ORGANIZER': ev.organizador = params.CN || value.replace(/^mailto:/i, ''); break;
+        case 'ATTENDEE':
+          ev.invitados.push({ nombre: params.CN || '', email: value.replace(/^mailto:/i, '').trim(), estado: (params.PARTSTAT || 'NEEDS-ACTION').toUpperCase() });
+          break;
+        case 'LOCATION': {
+          const loc = unesc(value);
+          const url = loc.match(/https?:\/\/\S+/);
+          if (url && !ev.meet && /meet\.google|zoom\.us|teams\.microsoft/.test(url[0])) ev.meet = url[0];
+          ev.lugar = loc.split(/[;,]\s*(?=https?:)/)[0].replace(/https?:\/\/\S+/g, '').replace(/[;,\s]+$/, '').trim();
+          break;
+        }
+        case 'DESCRIPTION': {
+          let d = unesc(value);
+          const link = d.match(/https:\/\/(?:meet\.google\.com|[\w.]*zoom\.us|teams\.microsoft\.com)\/[^\s<>"]+/);
+          if (link && !ev.meet) ev.meet = link[0];
+          d = d.replace(/-::~[\s\S]*~::-/g, '').replace(/<[^>]+>/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+          ev.descripcion = d.slice(0, 2000);
+          break;
+        }
+      }
+    }
+  });
+  return out;
+}
+
+function icsFecha_(v, params) {
+  v = v.trim();
+  const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/);
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3], h = +(m[4] || 0), mi = +(m[5] || 0);
+  if (m[7]) return Date.UTC(y, mo - 1, d, h, mi);
+  let tz = params.TZID || CONFIG.ZONA;
+  if (tz.indexOf('/') < 0) tz = CONFIG.ZONA; // zonas tipo Windows ("SA Pacific Standard Time")
+  if (typeof Utilities !== 'undefined') {
+    return Utilities.parseDate(y + '-' + mo + '-' + d + ' ' + h + ':' + mi, tz, 'yyyy-M-d H:m').getTime();
+  }
+  return bogotaMs_(y, mo, d, h, mi);
+}
+
+// ======================================================================
+// 3) Notificador push (reuniones, tareas y gastos fijos por vencer)
+// ======================================================================
+function notificar_() {
+  const ahora = Date.now();
+  const cache = CacheService.getScriptCache();
+  let tokens = JSON.parse(cache.get('dispositivos') || 'null');
+  if (!tokens) { tokens = listarDocs_('dispositivos'); cache.put('dispositivos', JSON.stringify(tokens), 120); }
+  if (!tokens.length) return;
+
+  ['reuniones', 'tareas'].forEach(function (col) {
+    const docs = consultarPorVencer_(col, ahora);
+    docs.forEach(function (d) {
+      const f = d.fields;
+      let titulo, cuerpo, link;
+      if (col === 'reuniones') {
+        if (f.estado === 'cancelada' || f.oculta || f.inicio < ahora - 5 * 60000) { borrarCampo_(col, d.id, 'remindAt'); return; }
+        titulo = '📅 ' + f.titulo;
+        cuerpo = cuando_(f.inicio, ahora) + ' · ' + horaBonita_(f.inicio) + (f.lugar ? ' · ' + f.lugar : '');
+        link = CONFIG.APP_URL + '#/calendario';
+      } else {
+        if (f.hecha) { borrarCampo_(col, d.id, 'remindAt'); return; }
+        titulo = '✅ ' + f.texto;
+        cuerpo = f.vence > ahora ? 'Vence ' + cuando_(f.vence, ahora) + ' (' + horaBonita_(f.vence) + ')' : 'Vence ahora';
+        link = CONFIG.APP_URL + '#/tareas';
+      }
+      enviarATodos_(tokens, titulo, cuerpo, link, col + '-' + d.id);
+      borrarCampo_(col, d.id, 'remindAt');
+    });
+  });
+
+  // Resumen diario de gastos fijos (una vez al día, desde las 8 a. m.)
+  const hoy = Utilities.formatDate(new Date(), CONFIG.ZONA, 'yyyy-MM-dd');
+  const hora = +Utilities.formatDate(new Date(), CONFIG.ZONA, 'H');
+  const props = PropertiesService.getScriptProperties();
+  if (hora >= 8 && props.getProperty('fijosDia') !== hoy) {
+    props.setProperty('fijosDia', hoy);
+    const ym = hoy.slice(0, 7), dia = +hoy.slice(8, 10);
+    const pend = listarDocs_('fijos').map(function (d) { return d.fields; }).filter(function (f) {
+      return f.activo !== false && !(f.estados && f.estados[ym] === 'pagado') && f.dia >= dia && f.dia <= dia + 2;
+    });
+    if (pend.length) {
+      const total = pend.reduce(function (a, f) { return a + (f.valor || 0); }, 0);
+      enviarATodos_(tokens, '💸 Pagos por vencer', pend.map(function (f) { return f.nombre + (f.dia === dia ? ' (hoy)' : ' (día ' + f.dia + ')'); }).join(', ') +
+        ' · $' + Math.round(total).toLocaleString('es-CO'), CONFIG.APP_URL + '#/fin/fijos', 'fijos-' + hoy);
+    }
+  }
+}
+function cuando_(t, ahora) {
+  const min = Math.round((t - ahora) / 60000);
+  if (min <= 0) return 'ahora';
+  if (min < 60) return 'en ' + min + ' min';
+  if (min < 1440) return 'en ' + Math.round(min / 60) + ' h';
+  return 'en ' + Math.round(min / 1440) + ' días';
+}
+function horaBonita_(t) { return Utilities.formatDate(new Date(t), CONFIG.ZONA, "EEE d MMM, h:mm a"); }
+
+function enviarATodos_(tokens, titulo, cuerpo, link, tag) {
+  tokens.forEach(function (d) {
+    const token = d.fields.token;
+    const res = UrlFetchApp.fetch('https://fcm.googleapis.com/v1/projects/' + CONFIG.PROJECT_ID + '/messages:send', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + tokenServicio_() },
+      payload: JSON.stringify({ message: {
+        token: token,
+        notification: { title: titulo, body: cuerpo },
+        webpush: { fcm_options: { link: link }, notification: { icon: CONFIG.APP_URL + 'icons/icon-192.png', tag: tag, renotify: true }, headers: { Urgency: 'high', TTL: '3600' } },
+        data: { url: link }
+      } })
+    });
+    const code = res.getResponseCode();
+    if (code === 404 || (code === 400 && /UNREGISTERED|not a valid FCM registration token/.test(res.getContentText()))) { borrarDoc_('dispositivos', d.id); CacheService.getScriptCache().remove('dispositivos'); } // dispositivo ya no existe
+    else if (code >= 300) console.warn('FCM ' + code + ': ' + res.getContentText());
+  });
+}
+
+// ======================================================================
+// Firestore (REST) con cuenta de servicio
+// ======================================================================
+function base_() { return 'https://firestore.googleapis.com/v1/projects/' + CONFIG.PROJECT_ID + '/databases/(default)/documents/users/' + CONFIG.UID; }
+function req_(method, url, body) {
+  const res = UrlFetchApp.fetch(url, {
+    method: method, contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + tokenServicio_() }, payload: body ? JSON.stringify(body) : undefined
+  });
+  const code = res.getResponseCode();
+  if (code >= 300 && code !== 409 && code !== 404) throw new Error('Firestore ' + code + ': ' + res.getContentText().slice(0, 300));
+  return { code: code, json: code < 300 ? JSON.parse(res.getContentText() || '{}') : null };
+}
+function crearDoc_(col, id, data) { return req_('post', base_() + '/' + col + '?documentId=' + encodeURIComponent(id), { fields: aFs_(data).mapValue.fields }); }
+function actualizarDoc_(col, id, data, campos) {
+  const mask = campos.map(function (c) { return 'updateMask.fieldPaths=' + encodeURIComponent(c); }).join('&');
+  const fields = {}; Object.keys(data).forEach(function (k) { fields[k] = aFs_(data[k]); });
+  return req_('patch', base_() + '/' + col + '/' + encodeURIComponent(id) + '?' + mask, { fields: fields });
+}
+function borrarCampo_(col, id, campo) { return req_('patch', base_() + '/' + col + '/' + encodeURIComponent(id) + '?updateMask.fieldPaths=' + campo + '&currentDocument.exists=true', { fields: {} }); }
+function borrarDoc_(col, id) { return req_('delete', base_() + '/' + col + '/' + encodeURIComponent(id)); }
+function listarDocs_(col) {
+  const r = req_('get', base_() + '/' + col + '?pageSize=300');
+  return ((r.json && r.json.documents) || []).map(function (d) { return { id: d.name.split('/').pop(), fields: deFs_({ mapValue: { fields: d.fields || {} } }) }; });
+}
+function consultarPorVencer_(col, ahora) {
+  const r = req_('post', base_() + ':runQuery', { structuredQuery: {
+    from: [{ collectionId: col }],
+    where: { fieldFilter: { field: { fieldPath: 'remindAt' }, op: 'LESS_THAN_OR_EQUAL', value: { integerValue: String(ahora) } } },
+    limit: 30
+  } });
+  return (r.json || []).filter(function (x) { return x.document; }).map(function (x) {
+    return { id: x.document.name.split('/').pop(), fields: deFs_({ mapValue: { fields: x.document.fields || {} } }) };
+  });
+}
+function reportarEstado_(modulos, error) {
+  const cache = CacheService.getScriptCache();
+  if (!error && cache.get('reportado')) return; // reporta cada 5 min (o enseguida si hay error)
+  cache.put('reportado', '1', 300);
+  const email = (Session.getActiveUser().getEmail() || 'cuenta').toLowerCase();
+  actualizarDoc_('config', 'gmail_' + email.replace(/[^a-z0-9]/g, '_'), { email: email, modulos: modulos, ultimo: Date.now(), error: error }, ['email', 'modulos', 'ultimo', 'error']);
+}
+
+function aFs_(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(aFs_) } };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'object') { const f = {}; Object.keys(v).forEach(function (k) { f[k] = aFs_(v[k]); }); return { mapValue: { fields: f } }; }
+  return { stringValue: String(v) };
+}
+function deFs_(v) {
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return Date.parse(v.timestampValue);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(deFs_);
+  if ('mapValue' in v) { const o = {}; const f = v.mapValue.fields || {}; Object.keys(f).forEach(function (k) { o[k] = deFs_(f[k]); }); return o; }
+  return null;
+}
+
+/** Token OAuth de la cuenta de servicio (JWT firmado), guardado 50 min en caché */
+function tokenServicio_() {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('sa_token'); if (c) return c;
+  const raw = PropertiesService.getScriptProperties().getProperty('SA_KEY');
+  if (!raw) throw new Error('Falta la propiedad SA_KEY (JSON de la cuenta de servicio). Mira el paso 4 del README.');
+  const key = JSON.parse(raw);
+  const now = Math.floor(Date.now() / 1000);
+  const enc = function (o) { return Utilities.base64EncodeWebSafe(JSON.stringify(o)).replace(/=+$/, ''); };
+  const input = enc({ alg: 'RS256', typ: 'JWT' }) + '.' + enc({
+    iss: key.client_email, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
+    scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging'
+  });
+  const sig = Utilities.base64EncodeWebSafe(Utilities.computeRsaSha256Signature(input, key.private_key)).replace(/=+$/, '');
+  const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', { method: 'post', muteHttpExceptions: true,
+    payload: { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: input + '.' + sig } });
+  if (res.getResponseCode() !== 200) throw new Error('No se pudo autenticar la cuenta de servicio: ' + res.getContentText().slice(0, 200));
+  const tok = JSON.parse(res.getContentText()).access_token;
+  cache.put('sa_token', tok, 3000);
+  return tok;
+}
+
+// ======================================================================
+// Control de correos ya procesados (para no duplicar)
+// ======================================================================
+function yaProcesado_(id) { return PropertiesService.getScriptProperties().getProperty('p_' + id) !== null; }
+function marcarProcesado_(id) {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('p_' + id, String(Date.now()));
+  // limpieza ocasional (> 15 días)
+  if (Math.random() < 0.05) {
+    const all = props.getProperties(); const lim = Date.now() - 15 * 864e5;
+    Object.keys(all).forEach(function (k) { if (k.indexOf('p_') === 0 && +all[k] < lim) props.deleteProperty(k); });
+  }
+}
+
+// ======================================================================
+// Pruebas (ejecútalas desde el editor para ver el resultado en el registro)
+// ======================================================================
+function probarLectura() {
+  const ejemplos = [
+    'Bancolombia: Compraste $16.426,00 en SURTIFAMILIAR CANEY con tu T.Deb *4261, el 30/11/2026 a las 12:55. Si tienes dudas, encuentranos aqui: 6045109095',
+    'Bancolombia: Transferiste $33,500.00 desde tu cuenta *3958 a la cuenta *3207347089 el 30/11/26 a las 12:46. ¿Dudas? Llamanos al 018000931987.',
+    'Bancolombia: Deiby, recibiste una transferencia de NICOLE DAYANA CHAVEZ FLOREZ por $83,000.00 en tu cuenta *3958 conectada a la llave @deiby257 el 29/11/26 a las 00:57. Con llaves es de una y gratis.',
+    'Bancolombia: DEIBY ALEXANDER RODRIGUEZ RODALLEGA pagaste $47,000.00 por codigo QR desde tu cuenta *3958 a la llave 0092354629 el 22/11/2026 a las 13:14. Con codigo QR es facil y de una.',
+    'Bancolombia: Recibiste un pago por $3,085,500.00 de CONSORCIO FIDUB a tu cuenta AHORROS, el 13:21 a las 09/11/2026. ¿Tienes dudas? Encuentranos aqui:018000931987.'
+  ];
+  ejemplos.forEach(function (e) { const r = parseBancolombia(e, Date.now()); Logger.log(JSON.stringify(r) + '  →  ' + new Date(r.fecha)); });
+}
+function probarConexion() {
+  tokenServicio_();
+  Logger.log('✅ Cuenta de servicio OK. Dispositivos con push: ' + listarDocs_('dispositivos').length);
+  Logger.log('Correo de este script: ' + Session.getActiveUser().getEmail());
+}
+
+// Para pruebas fuera de Apps Script (Node)
+if (typeof module !== 'undefined') module.exports = { parseBancolombia: parseBancolombia, parseIcs: parseIcs, parseMonto: parseMonto, CONFIG: CONFIG };

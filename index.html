@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mi Panel</title>
+  <meta name="description" content="Finanzas personales, reuniones, tareas y notas sincronizadas.">
+  <meta name="theme-color" content="#E8590C" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16181d" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Mi Panel">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="js/config.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Saltar al contenido</a>
+
+  <div class="layout">
+    <!-- Barra lateral (PC) -->
+    <aside class="sidebar" aria-label="Navegación principal">
+      <div class="brand"><img src="icons/icon.svg" alt="" width="32" height="32"><span>Mi Panel</span></div>
+      <nav id="sideNav"></nav>
+      <div class="side-foot" id="sideFoot"></div>
+    </aside>
+
+    <div class="content">
+      <header class="topbar">
+        <div class="space-switch" role="tablist" aria-label="Sección">
+          <button role="tab" data-space="org" id="spOrg">🗓️ <span>Agenda</span></button>
+          <button role="tab" data-space="fin" id="spFin">💰 <span>Finanzas</span></button>
+        </div>
+        <div class="top-actions">
+          <span class="sync" id="sync" role="status" aria-live="polite"></span>
+          <button class="icon-btn" id="btnSearch" aria-label="Buscar" title="Buscar (/)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          </button>
+          <a class="icon-btn" href="#/ajustes" aria-label="Ajustes" title="Ajustes">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          </a>
+        </div>
+      </header>
+
+      <div id="banner"></div>
+      <main id="main" tabindex="-1"><div class="boot"><div class="spinner" aria-label="Cargando"></div></div></main>
+    </div>
+  </div>
+
+  <!-- Navegación inferior (celular) -->
+  <nav class="bottomnav" id="bottomNav" aria-label="Navegación"></nav>
+
+  <button class="fab" id="fab" aria-label="Agregar" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+
+  <div id="sheetRoot"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
