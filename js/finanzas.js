@@ -3,7 +3,7 @@ import { store, add, set, update, remove, saveAjustes, loadOlder, DEL, get } fro
 import { mensualHTML, anualHTML } from './reportes.js';
 import { categoriasSheet, pickEmoji, reemplazarCuenta, usosCuenta, cambiarCategoriaSheet, cambiarCuentaSheet } from './editar.js';
 import { batchUpdate } from './store.js';
-import { esc, money, moneyShort, parseMonto, openSheet, confirmSheet, toast, emptyState, moneyInput, startOfMonth, addMonths, ym, monthName,
+import { esc, money, moneyHTML, moneyShort, parseMonto, openSheet, confirmSheet, toast, emptyState, moneyInput, startOfMonth, addMonths, ym, monthName,
   fmtDate, fmtTime, relDay, toDateInput, toTimeInput, fromInputs, startOfDay, DAY, $, $$ } from './ui.js';
 
 // ====================== Cálculos ======================
@@ -132,7 +132,7 @@ export function viewResumen(main) {
   <div class="grid cols-2">
     <section class="card hero kpi" aria-label="Disponible para gastar">
       <div class="lbl muted">${isNow ? 'Te queda para gastar este mes' : 'Quedó para gastar'}</div>
-      <div class="val num">${money(p.restante)}</div>
+      <div class="val num">${moneyHTML(p.restante)}</div>
       <div class="bar ${p.restante < 0 ? 'over' : ''}"><i style="width:${usedPct}%"></i></div>
       <div class="small muted" style="margin-top:8px">Gastaste ${money(p.variable)} de ${money(Math.max(0, p.disponible))} disponibles (sin contar fijos ni ahorro)</div>
     </section>
@@ -348,7 +348,7 @@ export function reviewFlow() {
         $('#rv', el).innerHTML = `
           <p class="small muted" style="margin:0 0 8px">${q.length} pendiente${q.length > 1 ? 's' : ''}</p>
           <div class="card flat" style="text-align:center;margin-bottom:14px">
-            <div class="kpi"><div class="val num ${m.tipo === 'ingreso' ? 'pos' : ''}" style="font-size:2rem">${m.tipo === 'ingreso' ? '+' : '−'} ${money(m.monto, true)}</div></div>
+            <div class="kpi"><div class="val num ${m.tipo === 'ingreso' ? 'pos' : ''}" style="font-size:2rem">${m.tipo === 'ingreso' ? '+' : '−'} ${moneyHTML(m.monto)}</div></div>
             <div style="font-weight:700;margin-top:4px">${esc(m.concepto)}</div>
             <div class="small muted">${relDay(m.fecha)}, ${fmtTime(m.fecha)} · ${esc(m.cuenta)} · ${m.tipo === 'ingreso' ? 'Ingreso' : 'Gasto'}</div>
           </div>
@@ -438,7 +438,7 @@ function fijoSheet(f) {
   const key = ym(ui.month);
   openSheet({
     title: esc(f.nombre),
-    body: `<div class="card flat" style="margin-bottom:12px"><div class="kpi"><div class="lbl">${monthName(ui.month)}</div><div class="val num">${money(f.valor)}</div></div>
+    body: `<div class="card flat" style="margin-bottom:12px"><div class="kpi"><div class="lbl">${monthName(ui.month)}</div><div class="val num">${moneyHTML(f.valor)}</div></div>
       <span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '' }[e.st]}">${e.label}</span> <span class="small muted">· ${esc(f.categoria)} · ${esc(f.cuenta)} · día ${f.dia}</span></div>
       ${e.st === 'pagado' ? '<p class="muted small">Ya está marcado como pagado este mes.</p>' : '<p class="muted small">Al pagarlo se registra el gasto y queda marcado en verde.</p>'}`,
     foot: e.st === 'pagado'
@@ -526,7 +526,7 @@ export function viewCuentas(main) {
   const total = cs.reduce((a, x) => a + x.s, 0);
   main.innerHTML = `
   <div class="page-head"><div><h1>Cuentas</h1><p>Saldo calculado con tus movimientos.</p></div></div>
-  <div class="card hero kpi" style="margin-bottom:12px"><div class="lbl muted">Total en todas las cuentas</div><div class="val num">${money(total)}</div></div>
+  <div class="card hero kpi" style="margin-bottom:12px"><div class="lbl muted">Total en todas las cuentas</div><div class="val num">${moneyHTML(total)}</div></div>
   <div class="list">${cs.map(({ c, s }) => `<button class="row" data-cta="${esc(c.id)}"><span class="avatar">${c.emoji}</span>
     <span class="grow"><span class="title">${esc(c.nombre)}</span><span class="sub">${c.corte ? 'Ajustado el ' + fmtDate(c.corte, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Saldo inicial ' + money(c.saldoBase)}</span></span>
     <span class="amt num ${s < 0 ? 'neg' : ''}">${money(s)}</span></button>`).join('')}</div>
@@ -544,7 +544,7 @@ function cuentaSheet(c) {
     body: `<div class="two" style="grid-template-columns:72px 1fr;align-items:end"><div class="field"><span class="lbl-t">Ícono</span><button type="button" class="avatar emo-btn big" id="e" aria-label="Cambiar ícono">${emoji}</button></div>
       <div class="field"><label for="n">Nombre</label><input class="input" id="n" value="${esc(c.nombre)}" ${isNew ? 'autofocus' : ''}></div></div>
       ${isNew ? '' : `<p class="hint" style="margin:-6px 0 12px">Si cambias el nombre, se actualiza en ${usosCuenta(c.nombre)} registros.${c.nombre === 'Bancolombia' ? ' Recuerda cambiar también <code>CUENTA_BANCO</code> en el Apps Script.' : ''}</p>`}
-      <div class="field"><label for="s">${isNew ? 'Saldo actual' : 'Saldo real hoy (si no coincide con tu banco, corrígelo aquí)'}</label><input class="input num" id="s" inputmode="decimal" value="${Math.round(saldo).toLocaleString('es-CO')}"></div>`,
+      <div class="field"><label for="s">${isNew ? 'Saldo actual' : 'Saldo real hoy (si no coincide con tu banco, corrígelo aquí)'}</label><input class="input num" id="s" inputmode="decimal" value="${saldo.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}"></div>`,
     foot: `${isNew || store.ajustes.cuentas.length < 2 ? '' : '<button class="btn danger" data-del>Eliminar</button>'}<button class="btn primary" data-save>Guardar</button>`,
     onMount(el, api) {
       moneyInput($('#s', el));
@@ -553,7 +553,7 @@ function cuentaSheet(c) {
         const nombre = $('#n', el).value.trim(); if (!nombre) return toast('Escribe un nombre');
         if (store.ajustes.cuentas.some((x) => x.id !== c.id && x.nombre.toLowerCase() === nombre.toLowerCase())) return toast('Ya tienes una cuenta con ese nombre');
         const nuevo = parseMonto($('#s', el).value);
-        const changed = isNew || Math.round(nuevo) !== Math.round(saldo);
+        const changed = isNew || Math.round(nuevo * 100) !== Math.round(saldo * 100);
         const renamed = !isNew && nombre !== c.nombre;
         if (renamed) await reemplazarCuenta(c.nombre, nombre);
         const rec = { ...c, nombre, emoji, ...(changed ? { saldoBase: nuevo, corte: Date.now() } : {}) };

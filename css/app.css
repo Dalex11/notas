@@ -403,3 +403,5 @@ table.mini td.num, .viz-table td.num { text-align: right; }
   background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); flex-wrap: wrap; }
 @media (min-width: 900px) { .selbar { left: 280px; right: 32px; bottom: 24px; } }
 body:has(.selbar) .fab { display: none; }
+
+.cents { font-size: .62em; font-weight: 700; opacity: .85; margin-left: 1px; }

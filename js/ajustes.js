@@ -116,7 +116,7 @@ async function gmailStatus(box) {
 function metaSheet() {
   openSheet({
     title: 'Meta de ahorro mensual',
-    body: `<p class="muted" style="margin-top:0">Cuánto quieres apartar cada mes antes de gastar.</p><input class="input big num" id="m" inputmode="decimal" value="${Math.round(store.ajustes.metaAhorro).toLocaleString('es-CO')}" autofocus>`,
+    body: `<p class="muted" style="margin-top:0">Cuánto quieres apartar cada mes antes de gastar.</p><input class="input big num" id="m" inputmode="decimal" value="${Number(store.ajustes.metaAhorro || 0).toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}" autofocus>`,
     foot: `<button class="btn" data-close>Cancelar</button><button class="btn primary" data-ok>Guardar</button>`,
     onMount(el, api) { moneyInput($('#m', el)); $('[data-ok]', el).onclick = () => { saveAjustes({ metaAhorro: parseMonto($('#m', el).value) }); api.close(); toast('Meta actualizada'); }; }
   });

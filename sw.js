@@ -1,5 +1,5 @@
 /* Service worker: funciona sin conexión (caché de la app) y recibe notificaciones push de Firebase. */
-const CACHE = 'mipanel-v6';
+const CACHE = 'mipanel-v7';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/app.js', 'js/ui.js', 'js/store.js', 'js/finanzas.js', 'js/agenda.js',
   'js/notify.js', 'js/ajustes.js', 'js/importar.js', 'js/reportes.js', 'js/editar.js', 'js/demo.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 

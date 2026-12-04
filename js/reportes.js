@@ -1,6 +1,6 @@
 // Reportes de Finanzas: resumen mensual y anual con gráficos (SVG propio, sin librerías).
 import { store } from './store.js';
-import { esc, money, moneyShort, startOfMonth, addMonths, monthName, fmtDate, relDay, DAY, cap, $, $$ } from './ui.js';
+import { esc, money, moneyHTML, moneyShort, startOfMonth, addMonths, monthName, fmtDate, relDay, DAY, cap, $, $$ } from './ui.js';
 
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const catEmoji = (n) => store.ajustes.categorias.find((c) => c.nombre === n)?.emoji || '🏷️';
@@ -34,7 +34,7 @@ function delta(cur, prev, { invert = false, label = 'vs. mes anterior' } = {}) {
   const up = p > 0; const good = invert ? !up : up;
   return `<span class="dl ${good ? 'good' : 'bad'}">${up ? '▲' : '▼'} ${Math.abs(p).toFixed(0)}% ${label}</span>`;
 }
-const kpi = (lbl, val, sub = '', cls = '') => `<div class="card kpi"><div class="lbl">${lbl}</div><div class="val num ${cls}">${val}</div>${sub ? `<div class="small" style="margin-top:4px">${sub}</div>` : ''}</div>`;
+const kpi = (lbl, val, sub = '', cls = '') => `<div class="card kpi"><div class="lbl">${lbl}</div><div class="val num ${cls}">${String(val).replace(/,(\d{2})$/, '<span class="cents">,$1</span>')}</div>${sub ? `<div class="small" style="margin-top:4px">${sub}</div>` : ''}</div>`;
 function insights(list) {
   return list.length ? `<section class="card insights" aria-label="Lo más importante"><h3>💡 Lo más importante</h3><ul>${list.map((t) => `<li>${t}</li>`).join('')}</ul></section>` : '';
 }
@@ -50,7 +50,7 @@ function catBars(cur, prev, total, { prevLabel = 'mes anterior', limit = 10, avg
       <span class="cb-name">${other ? '📦' : catEmoji(c)} ${esc(c)}</span>
       <span class="cb-val num">${money(v)} <span class="faint">${((v / total) * 100).toFixed(0)}%</span></span>
       <span class="cb-track"><i style="width:${(v / max) * 100}%"></i></span>
-      <span class="cb-d">${d}${avgDiv ? `<span class="faint small"> · ${moneyShort(v / avgDiv)}/mes</span>` : ''}</span></div>`;
+      <span class="cb-d">${d}${avgDiv ? `<span class="faint small"> · ${money(v / avgDiv)}/mes</span>` : ''}</span></div>`;
   }).join('')}</div>`;
 }
 function tableView(head, rows) {
@@ -117,7 +117,7 @@ function drawPace(box, { days, real, ideal, today, limite }) {
   const cReal = css('--s-gas'), cIdeal = css('--text-3');
   if (limite > 0) {
     el('line', { x1: L, x2: W - R, y1: y(limite), y2: y(limite), class: 'limit' }, svg);
-    const lt = el('text', { x: W - R, y: y(limite) - 6, 'text-anchor': 'end', class: 'lbl-sm' }, svg); lt.textContent = 'Disponible ' + moneyShort(limite);
+    const lt = el('text', { x: W - R, y: y(limite) - 6, 'text-anchor': 'end', class: 'lbl-sm' }, svg); lt.textContent = 'Disponible ' + money(limite);
     el('path', { d: ideal.map((v, i) => `${i ? 'L' : 'M'}${x(i)},${y(v)}`).join(''), fill: 'none', stroke: cIdeal, 'stroke-width': 2, 'stroke-dasharray': '5 5', 'stroke-linecap': 'round' }, svg);
   }
   const pts = real.map((v, i) => (v == null ? null : [x(i), y(v)])).filter(Boolean);
@@ -308,7 +308,7 @@ export function mensualHTML(m, p) {
       ${top5.length ? `<ol class="top5">${top5.map((g) => `<li><span class="grow">${catEmoji(g.categoria)} ${esc(g.concepto || g.categoria)}<span class="faint small" style="display:block">${fmtDate(g.fecha)} · ${esc(g.cuenta)}</span></span><strong class="num">${money(g.monto)}</strong></li>`).join('')}</ol>` : '<p class="muted">Sin gastos.</p>'}
     </section>
     <section class="card"><h3 style="margin-bottom:8px">🏦 Por cuenta</h3>
-      ${cuentas.length ? `<table class="mini"><thead><tr><th></th><th>Entró</th><th>Salió</th></tr></thead><tbody>${cuentas.map(([c, v]) => `<tr><td>${esc(c)}</td><td class="num pos">${moneyShort(v.ing)}</td><td class="num">${moneyShort(v.gas)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Sin movimientos.</p>'}
+      ${cuentas.length ? `<table class="mini"><thead><tr><th></th><th>Entró</th><th>Salió</th></tr></thead><tbody>${cuentas.map(([c, v]) => `<tr><td>${esc(c)}</td><td class="num pos">${money(v.ing)}</td><td class="num">${money(v.gas)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Sin movimientos.</p>'}
     </section>
   </div>`;
   return { html, mount: (root) => mountCharts(root, [['#vzPace', drawPace, { days, real, ideal, today: elapsed - 1, limite: Math.max(0, p.disponible) }]]) };
@@ -370,7 +370,7 @@ export function anualHTML(year) {
     ${kpi(`Ingresos ${year}`, money(cur.ing), delta(cur.ing, prev.ing, { label: `vs. ${year - 1}` }), 'pos')}
     ${kpi(`Gastos ${year}`, money(cur.gas), delta(cur.gas, prev.gas, { invert: true, label: `vs. ${year - 1}` }))}
     ${kpi('Te quedó', money(cur.ing - cur.gas), cur.ing ? `<span class="muted">tasa de ahorro ${tasa.toFixed(0)}%</span>` : '', cur.ing - cur.gas >= 0 ? 'pos' : 'neg')}
-    ${kpi('Gasto mensual promedio', money(activos.reduce((t, x) => t + x.gas, 0) / nAct), `<span class="muted">ingreso promedio ${moneyShort(activos.reduce((t, x) => t + x.ing, 0) / nAct)}</span>`)}
+    ${kpi('Gasto mensual promedio', money(activos.reduce((t, x) => t + x.gas, 0) / nAct), `<span class="muted">ingreso promedio ${money(activos.reduce((t, x) => t + x.ing, 0) / nAct)}</span>`)}
   </div>
   ${insights(tips)}
   <section class="card" style="margin-top:12px"><div class="viz-head"><h3>Ingresos vs. gastos por mes</h3>

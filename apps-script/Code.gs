@@ -306,7 +306,7 @@ function notificar_() {
     if (pend.length) {
       const total = pend.reduce(function (a, f) { return a + (f.valor || 0); }, 0);
       enviarATodos_(tokens, '💸 Pagos por vencer', pend.map(function (f) { return f.nombre + (f.dia === dia ? ' (hoy)' : ' (día ' + f.dia + ')'); }).join(', ') +
-        ' · $' + Math.round(total).toLocaleString('es-CO'), CONFIG.APP_URL + '#/fin/fijos', 'fijos-' + hoy);
+        ' · $' + total.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), CONFIG.APP_URL + '#/fin/fijos', 'fijos-' + hoy);
     }
   }
 }

@@ -1,6 +1,6 @@
 // Módulo Organizador: Hoy, Calendario, Tareas (checklist) y Notas.
 import { store, add, set, update, remove, DEL, get } from './store.js';
-import { esc, money, openSheet, confirmSheet, toast, emptyState, startOfDay, startOfMonth, addMonths, DAY, sameDay, fmtTime, fmtDate, fmtDayLong,
+import { esc, money, moneyHTML, openSheet, confirmSheet, toast, emptyState, startOfDay, startOfMonth, addMonths, DAY, sameDay, fmtTime, fmtDate, fmtDayLong,
   relDay, relTime, monthName, toDateInput, toTimeInput, fromInputs, debounce, $, $$ } from './ui.js';
 import { plan, fijoEstado, anualEstado, movSheet } from './finanzas.js';
 import { notifState, askNotifications } from './notify.js';
@@ -131,7 +131,7 @@ export function viewHoy(main) {
       <div class="btn-row">${next.meet ? `<a class="btn" href="${esc(next.meet)}" target="_blank" rel="noopener">🎥 Unirse</a>` : ''}<button class="btn ghost" data-reu="${esc(next.id)}">Ver detalles</button></div>
     </section>` : `<section class="card" style="display:grid;place-items:center;text-align:center"><div><div style="font-size:2rem">🌤️</div><strong>Sin reuniones próximas</strong><p class="small muted" style="margin:4px 0 0">Las invitaciones de tu correo aparecerán aquí solas.</p></div></section>`}
     <a class="card kpi" href="#/fin" style="text-decoration:none;color:inherit">
-      <div class="lbl">💰 Te queda para gastar este mes</div><div class="val num ${p.restante < 0 ? 'neg' : ''}">${money(p.restante)}</div>
+      <div class="lbl">💰 Te queda para gastar este mes</div><div class="val num ${p.restante < 0 ? 'neg' : ''}">${moneyHTML(p.restante)}</div>
       <div class="bar ${p.restante < 0 ? 'over' : ''}"><i style="width:${p.disponible > 0 ? Math.min(100, (p.variable / p.disponible) * 100) : 100}%"></i></div>
       ${pagos.length ? `<p class="small" style="margin:10px 0 0">${pagos.slice(0, 3).map((x) => `<span class="tag ${x.e.st === 'vencido' ? 'bad' : 'warn'}">${esc(x.n)} · ${x.e.label}</span>`).join(' ')}</p>` : '<p class="small muted" style="margin:10px 0 0">✓ Sin pagos por vencer</p>'}
     </a>

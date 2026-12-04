@@ -4,9 +4,11 @@ export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const nf = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
-const nf2 = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 2 });
-export const money = (n, dec = false) => (dec && n % 1 ? nf2 : nf).format(n || 0).replace(/ /g, ' ');
+const nf = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Dinero siempre con centavos: $ 16.426,00 (redondea para evitar errores de suma con decimales) */
+export const money = (n) => nf.format(Math.round((Number(n) || 0) * 100) / 100 || 0).replace(/\u00a0/g, ' ');
+/** Igual que money(), pero los centavos van un poco más pequeños (para cifras grandes) */
+export const moneyHTML = (n) => money(n).replace(/,(\d{2})$/, '<span class="cents">,$1</span>');
 export const moneyShort = (n) => {
   const a = Math.abs(n);
   if (a >= 1e6) return (n / 1e6).toLocaleString('es-CO', { maximumFractionDigits: 1 }) + ' M';
