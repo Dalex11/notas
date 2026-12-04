@@ -43,7 +43,7 @@ Todo cabe en los planes gratuitos: Firebase Spark y Apps Script. Ninguno pide ta
    En la pestaña **Reglas**, pega el contenido de `firestore.rules` y publica.
 4. **Configuración del proyecto (⚙️) → General → Tus apps → Web (`</>`)**: registra la app y copia el objeto `firebaseConfig`.
 5. **Configuración del proyecto → Cloud Messaging → Configuración web → Certificados push web → Generar par de claves** y copia la clave.
-6. Abre `js/config.js` y pega lo que copiaste:
+6. Copia `js/config.ejemplo.js` como **`js/config.js`** y pega ahí lo que copiaste:
 
 ```js
 self.APP_CONFIG = {
@@ -54,7 +54,7 @@ self.APP_CONFIG = {
 };
 ```
 
-Sube el cambio a GitHub. La `apiKey` de Firebase **no es secreta**: está hecha para ir en la página. Lo que protege tus datos son las reglas del paso 3.
+Sube el cambio a GitHub. **Las actualizaciones futuras no traen `js/config.js`**, así que tu configuración no se borra al subirlas. La `apiKey` de Firebase **no es secreta**: está hecha para ir en la página. Lo que protege tus datos son las reglas del paso 3.
 
 ## Paso 3 · Primer uso (2 min)
 

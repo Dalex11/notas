@@ -1,6 +1,6 @@
 // Módulo Organizador: Hoy, Calendario, Tareas (checklist) y Notas.
 import { store, add, set, update, remove, DEL, get } from './store.js';
-import { esc, money, moneyHTML, openSheet, confirmSheet, toast, emptyState, startOfDay, startOfMonth, addMonths, DAY, sameDay, fmtTime, fmtDate, fmtDayLong,
+import { esc, money, moneyHTML, keepCaretVisible, openSheet, confirmSheet, toast, emptyState, startOfDay, startOfMonth, addMonths, DAY, sameDay, fmtTime, fmtDate, fmtDayLong,
   relDay, relTime, monthName, toDateInput, toTimeInput, fromInputs, debounce, $, $$ } from './ui.js';
 import { plan, fijoEstado, anualEstado, movSheet } from './finanzas.js';
 import { notifState, askNotifications } from './notify.js';
@@ -374,24 +374,72 @@ export function viewNotas(main) {
   $$('[data-note]', main).forEach((b) => b.onclick = () => notaSheet(get('notas', b.dataset.note)));
 }
 
-// ====================== Notas con elementos incrustados ======================
-// En el texto de la nota, cada tarea/reunión/gasto se guarda como una línea marcador ⟦t:ID⟧ ⟦r:ID⟧ ⟦m:ID⟧.
-// El elemento real vive en su colección (tareas, reuniones, movimientos) con notaId, así aparece en ambos lados.
+// ====================== Notas con formato + elementos incrustados ======================
+// El contenido se guarda por bloques separados por saltos de línea:
+//  - bloques de texto con formato (HTML limpio: títulos, negrilla, resaltado, listas, tablas)
+//  - líneas marcador ⟦t:ID⟧ (tarea) y ⟦r:ID⟧ (reunión), que viven en su colección con notaId.
 const EMB = /^⟦(t|r|m):([^⟧]+)⟧$/;
-export function parseBlocks(content) {
+const ALLOWED = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'MARK', 'H2', 'H3', 'P', 'DIV', 'BR', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
+const escH = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const plainToHtml = (t) => (t === '' ? '' : t.split('\n').map((l) => (l ? `<div>${escH(l)}</div>` : '<div><br></div>')).join(''));
+
+/** Deja solo las etiquetas de formato permitidas (protege contra contenido pegado o raro) */
+export function sanitize(html) {
+  const t = document.createElement('template'); t.innerHTML = String(html || '');
+  const walk = (node) => {
+    for (const c of [...node.childNodes]) {
+      if (c.nodeType === 8) { c.remove(); continue; }
+      if (c.nodeType !== 1) continue;
+      let el = c;
+      if (/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|META|LINK|TITLE|HEAD|SVG|IMG|VIDEO|AUDIO|INPUT|BUTTON|SELECT|TEXTAREA)$/.test(el.tagName)) { el.remove(); continue; }
+      const bg = el.style?.backgroundColor; const fw = el.style?.fontWeight;
+      let tag = el.tagName;
+      if (tag === 'SPAN' && bg && !/transparent|rgba\(0, 0, 0, 0\)|^(white|#fff|rgb\(255, 255, 255\))$/.test(bg)) tag = 'MARK';
+      else if (tag === 'SPAN' && (fw === 'bold' || +fw >= 600)) tag = 'B';
+      else if (tag === 'H1') tag = 'H2'; else if (/^H[4-6]$/.test(tag)) tag = 'H3';
+      if (tag !== el.tagName) { const n = document.createElement(tag); while (el.firstChild) n.appendChild(el.firstChild); el.replaceWith(n); el = n; }
+      if (!ALLOWED.has(el.tagName)) { walk(el); el.replaceWith(...el.childNodes); continue; }
+      for (const a of [...el.attributes]) el.removeAttribute(a.name);
+      walk(el);
+    }
+  };
+  walk(t.content);
+  return t.innerHTML.replace(/\n/g, '').replace(/\u200b/g, '');
+}
+export function htmlToText(html) {
+  const t = document.createElement('template'); t.innerHTML = String(html || ''); let out = '';
+  const w = (n) => {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) { out += c.textContent; continue; }
+      if (c.nodeType !== 1) continue;
+      const tg = c.tagName;
+      if (tg === 'BR') { out += '\n'; continue; }
+      if (tg === 'LI') out += '• ';
+      w(c);
+      if (tg === 'TD' || tg === 'TH') out += ' | ';
+      else if (/^(DIV|P|H2|H3|LI|TR|TABLE|UL|OL)$/.test(tg)) out += '\n';
+    }
+  };
+  w(t.content);
+  return out.replace(/ \| \n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+const isEmptyHtml = (h) => !htmlToText(h).trim() && !/<table/i.test(h || '');
+
+export function parseBlocks(content, html = true) {
   const out = []; let buf = null;
   for (const line of String(content || '').split('\n')) {
     const m = line.match(EMB);
     if (m) { if (buf !== null) out.push({ k: 'x', text: buf }); buf = null; out.push({ k: m[1], id: m[2] }); }
-    else buf = buf === null ? line : buf + '\n' + line;
+    else buf = buf === null ? line : buf + (html ? '' : '\n') + line;
   }
   if (buf !== null) out.push({ k: 'x', text: buf });
+  if (!html) out.forEach((b) => { if (b.k === 'x') b.text = plainToHtml(b.text); });
   return out;
 }
-const serialize = (blocks) => blocks.filter((b) => (b.k === 'x' ? true : b.id)).map((b) => (b.k === 'x' ? b.text : `⟦${b.k}:${b.id}⟧`)).join('\n');
+const serialize = (blocks) => blocks.filter((b) => (b.k === 'x' ? !isEmptyHtml(b.text) : b.id)).map((b) => (b.k === 'x' ? sanitize(b.text) : `⟦${b.k}:${b.id}⟧`)).join('\n');
 export function notePreview(n) {
-  return parseBlocks(n.contenido).map((b) => {
-    if (b.k === 'x') return b.text;
+  return parseBlocks(n.contenido, n.formato === 'html').map((b) => {
+    if (b.k === 'x') return htmlToText(b.text);
     if (b.k === 't') { const t = get('tareas', b.id); return t ? `${t.hecha ? '☑' : '☐'} ${t.texto}` : ''; }
     if (b.k === 'r') { const r = get('reuniones', b.id); return r ? `📅 ${r.titulo} · ${relDay(r.inicio)} ${fmtTime(r.inicio)}` : ''; }
     if (b.k === 'm') { const m = get('movimientos', b.id); return m ? `💸 ${m.concepto} ${money(m.monto)}` : ''; }
@@ -399,49 +447,59 @@ export function notePreview(n) {
 }
 
 export function notaSheet(n) {
-  let flush, deleted = false, off;
+  let flush, deleted = false, off, offSel;
   let id = n?.id;
   const d = n ? { ...n } : { titulo: '', contenido: '', color: '', fijada: false };
   const colors = [['', 'var(--surface)'], ['amarillo', '#FFE066'], ['verde', '#8CE99A'], ['azul', '#74C0FC'], ['rosa', '#F783AC']];
-  let blocks = parseBlocks(d.contenido);
+  let blocks = parseBlocks(d.contenido, d.formato === 'html');
   if (!blocks.length || blocks.at(-1).k !== 'x') blocks.push({ k: 'x', text: '' });
-  let last = { i: blocks.length - 1, pos: (blocks.at(-1).text || '').length }; // dónde está el cursor
+  let last = { i: blocks.length - 1, range: null }; // dónde está el cursor
+  const fmtBtn = (cmd, label, title) => `<button type="button" data-fmt="${cmd}" title="${title}" aria-label="${title}" aria-pressed="false">${label}</button>`;
 
   openSheet({
     title: n ? 'Nota' : 'Nueva nota', label: 'Editor de nota',
-    body: `<input class="input" id="nt" placeholder="Título" value="${esc(d.titulo)}" style="font-weight:700;font-size:1.15rem;border:0;padding-left:0;box-shadow:none" aria-label="Título">
+    body: `<input class="input" id="nt" placeholder="Título" value="${esc(d.titulo)}" style="font-weight:800;font-size:1.25rem;border:0;padding-left:0;box-shadow:none" aria-label="Título">
       <div class="ned" id="ned" aria-label="Contenido de la nota"></div>
       <p class="small faint" id="nsum" style="margin:6px 0 0"></p>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px">
         <div class="colors" role="group" aria-label="Color">${colors.map(([c, bg]) => `<button type="button" data-col="${c}" style="background:${bg}" aria-pressed="${d.color === c}" aria-label="${c || 'Sin color'}"></button>`).join('')}</div>
         <div class="btn-row"><button class="btn sm" data-pin>${d.fijada ? '📌 Fijada' : '📌 Fijar'}</button>${n ? '<button class="btn sm danger" data-del>Eliminar</button>' : ''}</div>
-      </div><p class="hint" id="ns" style="margin:8px 0 0">${n ? 'Editado ' + relTime(n.editado || n.creado || Date.now()) : 'Se guarda automáticamente'}</p>`,
-    foot: `<div class="ntools" role="toolbar" aria-label="Insertar en la nota">
-        <span class="faint small" style="align-self:center;white-space:nowrap">Insertar:</span>
+      </div><p class="hint" id="ns" style="margin:8px 0 0">${n ? 'Editado ' + relTime(n.editado || n.creado || Date.now()) : 'Se guarda automáticamente · atajos: "# " título, "## " subtítulo, "- " lista, "[] " tarea'}</p>`,
+    foot: `<div class="ntools-wrap">
+      <div class="ntools" role="toolbar" aria-label="Tabla" id="tblTools" hidden>
+        <span class="faint small tl">Tabla:</span>
+        <button type="button" data-tbl="row">+ Fila</button><button type="button" data-tbl="col">+ Columna</button>
+        <button type="button" data-tbl="delrow">− Fila</button><button type="button" data-tbl="delcol">− Columna</button><button type="button" data-tbl="del">🗑 Tabla</button>
+      </div>
+      <div class="ntools" role="toolbar" aria-label="Formato e insertar">
+        ${fmtBtn('h2', 'Título', 'Título')}${fmtBtn('h3', 'Subtítulo', 'Subtítulo')}${fmtBtn('bold', '<b>B</b>', 'Negrilla (Ctrl+B)')}${fmtBtn('mark', '<mark>Resaltar</mark>', 'Resaltar')}${fmtBtn('ul', '• Lista', 'Lista')}${fmtBtn('table', '▦ Tabla', 'Insertar tabla')}
+        <span class="sep" aria-hidden="true"></span>
         <button type="button" data-ins="t">☐ Tarea</button><button type="button" data-ins="r">📅 Reunión</button>
-      </div>`,
+      </div></div>`,
     onMount(el, api) {
       const ned = $('#ned', el);
       const status = (t) => { const s = $('#ns', el); if (s) s.textContent = t; };
-      const ensureId = () => { if (!id) { d.titulo = $('#nt', el).value; id = add('notas', { titulo: d.titulo, contenido: '', color: d.color, fijada: d.fijada, editado: Date.now() }); } return id; };
+      const ensureId = () => { if (!id) { d.titulo = $('#nt', el).value; id = add('notas', { titulo: d.titulo, contenido: '', formato: 'html', color: d.color, fijada: d.fijada, editado: Date.now() }); } return id; };
+      const syncTexts = () => $$('.nt-rich', ned).forEach((r) => { const b = blocks[+r.dataset.i]; if (b) b.text = r.innerHTML; });
       const save = () => {
         if (deleted) return;
+        syncTexts();
         d.titulo = $('#nt', el).value;
-        const contenido = serialize(blocks).replace(/\s+$/, '');
+        const contenido = serialize(blocks);
         if (!id && !d.titulo.trim() && !contenido.trim()) return;
-        const rec = { titulo: d.titulo, contenido, color: d.color, fijada: d.fijada, editado: Date.now() };
+        const rec = { titulo: d.titulo, contenido, formato: 'html', color: d.color, fijada: d.fijada, editado: Date.now() };
         if (!id) id = add('notas', rec); else update('notas', id, rec);
         status('✓ Guardado');
       };
-      const ds = debounce(save, 500);
+      const ds = debounce(save, 600);
       const dirty = () => { status('Guardando…'); ds(); };
-      const autosize = (ta) => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
       const summary = () => {
         const ts = blocks.filter((b) => b.k === 't' && b.id).map((b) => get('tareas', b.id)).filter(Boolean);
         $('#nsum', el).textContent = ts.length ? `✅ ${ts.filter((t) => t.hecha).length} de ${ts.length} tareas hechas · también están en Tareas` : '';
       };
+      const follow = () => requestAnimationFrame(() => keepCaretVisible(el));
 
-      // ---- Render de cada bloque
+      // ---- Render
       const embedHTML = (b) => {
         if (b.k === 't') {
           const t = b.id ? get('tareas', b.id) : null;
@@ -462,24 +520,29 @@ export function notaSheet(n) {
         if (b.k === 'm') {
           const m = get('movimientos', b.id);
           if (!m) return `<div class="nt-gone">Movimiento eliminado <button type="button" data-unlink aria-label="Quitar de la nota">✕</button></div>`;
-          return `<button type="button" class="nt-card m" data-open><span aria-hidden="true">${m.tipo === 'ingreso' ? '💰' : '💸'}</span><span class="grow"><strong>${esc(m.concepto || m.categoria)}</strong>
-            <span class="small muted" style="display:block">${m.tipo === 'ingreso' ? '+' : '−'} ${money(m.monto)} · ${esc(m.categoria || '')} · ${relDay(m.fecha)}</span></span></button>
-            <button type="button" class="nt-x" data-unlink aria-label="Quitar de la nota (el movimiento se conserva)">✕</button>`;
+          return `<button type="button" class="nt-card m" data-open><span aria-hidden="true">💸</span><span class="grow"><strong>${esc(m.concepto || m.categoria)}</strong>
+            <span class="small muted" style="display:block">${money(m.monto)} · ${relDay(m.fecha)}</span></span></button>
+            <button type="button" class="nt-x" data-unlink aria-label="Quitar de la nota">✕</button>`;
         }
+      };
+      const caretIn = (node, atStart) => {
+        node.focus();
+        const r = document.createRange(); r.selectNodeContents(node); r.collapse(!!atStart);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
       };
       const renderAll = (focus) => {
         ned.innerHTML = blocks.map((b, i) => b.k === 'x'
-          ? `<textarea class="nt-text" data-i="${i}" rows="1" placeholder="${i === 0 && blocks.length === 1 ? 'Escribe aquí… usa los botones de abajo para insertar tareas, reuniones o gastos en esta parte del texto' : ''}" aria-label="Texto">${esc(b.text)}</textarea>`
+          ? `<div class="nt-rich" contenteditable="true" data-i="${i}" role="textbox" aria-multiline="true" aria-label="Texto de la nota" spellcheck="true" data-ph="${i === 0 && blocks.length === 1 ? 'Escribe aquí…' : ''}">${sanitize(b.text)}</div>`
           : `<div class="nt-emb nt-${b.k} ${b.k === 't' && get('tareas', b.id)?.hecha ? 'done' : ''}" data-i="${i}">${embedHTML(b)}</div>`).join('');
-        $$('.nt-text', ned).forEach(autosize);
         summary();
         if (focus) {
           const elx = ned.querySelector(`[data-i="${focus.i}"]`);
-          const inp = elx?.matches('textarea') ? elx : elx?.querySelector('.nt-tin');
-          if (inp) { inp.focus(); const p = focus.pos ?? inp.value.length; try { inp.setSelectionRange(p, p); } catch {} }
+          if (elx?.classList.contains('nt-rich')) caretIn(elx, focus.start);
+          else { const inp = elx?.querySelector('.nt-tin'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } }
+          follow();
         }
       };
-      const refreshEmbeds = () => { // cambios desde otras pantallas/dispositivos
+      const refreshEmbeds = () => {
         $$('.nt-emb', ned).forEach((e) => {
           if (e.contains(document.activeElement)) return;
           const b = blocks[+e.dataset.i]; e.innerHTML = embedHTML(b);
@@ -487,32 +550,118 @@ export function notaSheet(n) {
         });
         summary();
       };
-
-      const mergeTexts = () => { // une bloques de texto que quedaron juntos
+      const mergeTexts = () => {
         for (let j = 0; j < blocks.length - 1;) {
-          if (blocks[j].k === 'x' && blocks[j + 1].k === 'x') { const a = blocks[j].text, b = blocks[j + 1].text; blocks[j].text = a && b ? a + '\n' + b : a + b; blocks.splice(j + 1, 1); }
+          if (blocks[j].k === 'x' && blocks[j + 1].k === 'x') { blocks[j].text += blocks[j + 1].text; blocks.splice(j + 1, 1); }
           else j++;
         }
         if (!blocks.length || blocks.at(-1).k !== 'x') blocks.push({ k: 'x', text: '' });
       };
-      // ---- Insertar en la posición del cursor
+
+      // ---- Dónde está el cursor
+      const curRich = () => { const s = getSelection(); if (!s.rangeCount) return null; const n = s.anchorNode; const e = n?.nodeType === 1 ? n : n?.parentElement; return e?.closest?.('.nt-rich') && ned.contains(e) ? e.closest('.nt-rich') : null; };
+      const onSel = () => {
+        const r = curRich();
+        if (r) { last = { i: +r.dataset.i, range: getSelection().getRangeAt(0).cloneRange() }; updateTools(); }
+      };
+      document.addEventListener('selectionchange', onSel);
+      offSel = () => document.removeEventListener('selectionchange', onSel);
+      const restore = () => {
+        const ed = ned.querySelector(`.nt-rich[data-i="${last.i}"]`) || $$('.nt-rich', ned).at(-1);
+        if (!ed) return null;
+        ed.focus();
+        if (last.range && ed.contains(last.range.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(last.range); }
+        else caretIn(ed, false);
+        return ed;
+      };
+      const blockOf = (ed) => { const s = getSelection(); let n = s.anchorNode; if (!n) return null; if (n.nodeType === 3) n = n.parentElement; while (n && n.parentElement !== ed && n !== ed) n = n.parentElement; return n === ed ? null : n; };
+      const inTag = (tag) => { const s = getSelection(); const n = s.anchorNode; const e = n?.nodeType === 1 ? n : n?.parentElement; return e?.closest?.(tag); };
+      const updateTools = () => {
+        const r = curRich();
+        const st = { bold: r && document.queryCommandState('bold'), mark: !!(r && inTag('mark')), h2: !!(r && inTag('h2')), h3: !!(r && inTag('h3')), ul: !!(r && inTag('ul')) };
+        $$('[data-fmt]', el).forEach((b) => b.setAttribute('aria-pressed', !!st[b.dataset.fmt]));
+        $('#tblTools', el).hidden = !(r && inTag('td,th'));
+      };
+      const changed = (ed) => { if (ed) { if (ed.querySelector('span')) normalizeMarks(ed); blocks[+ed.dataset.i].text = ed.innerHTML; } dirty(); updateTools(); follow(); };
+
+      // ---- Formato
+      const normalizeMarks = (ed) => { if (!ed) return; $$('span', ed).forEach((sp) => { const bg = sp.style.backgroundColor; if (bg && bg !== 'transparent') { const mk = document.createElement('mark'); while (sp.firstChild) mk.appendChild(sp.firstChild); sp.replaceWith(mk); } else if (!sp.getAttribute('style') || sp.style.backgroundColor === 'transparent') { sp.replaceWith(...sp.childNodes); } }); };
+      const toggleMark = () => {
+        const s = getSelection(); const m = inTag('mark'); const ed = curRich();
+        if (m) {
+          if (s.isCollapsed) { // salir del resaltado y seguir escribiendo normal
+            const r = s.getRangeAt(0); const end = document.createRange(); end.selectNodeContents(m); end.setStart(r.endContainer, r.endOffset);
+            if (!end.toString().replace(/​/g, '')) { const t = document.createTextNode('​'); m.after(t); const nr = document.createRange(); nr.setStart(t, 1); nr.collapse(true); s.removeAllRanges(); s.addRange(nr); return; }
+          }
+          m.replaceWith(...m.childNodes); return;
+        }
+        if (s.isCollapsed) { // empezar a escribir resaltado desde aquí
+          const mk = document.createElement('mark'); mk.textContent = '\u200b';
+          const r = s.getRangeAt(0); r.insertNode(mk);
+          const nr = document.createRange(); nr.setStart(mk.firstChild, 1); nr.collapse(true); s.removeAllRanges(); s.addRange(nr);
+          return;
+        }
+        document.execCommand('styleWithCSS', false, true);
+        document.execCommand('hiliteColor', false, '#ffe066');
+        document.execCommand('styleWithCSS', false, false);
+        normalizeMarks(ed);
+      };
+      const tableHTML = (cols = 3, rows = 3) => `<table><tbody>${Array.from({ length: rows }, (_, r) => `<tr>${Array.from({ length: cols }, () => (r ? '<td><br></td>' : '<th><br></th>')).join('')}</tr>`).join('')}</tbody></table><div><br></div>`;
+      const fmt = (cmd) => {
+        const ed = restore(); if (!ed) return;
+        if (cmd === 'bold') document.execCommand('bold');
+        else if (cmd === 'mark') toggleMark();
+        else if (cmd === 'h2' || cmd === 'h3') document.execCommand('formatBlock', false, inTag(cmd) ? '<div>' : `<${cmd}>`);
+        else if (cmd === 'ul') document.execCommand('insertUnorderedList');
+        else if (cmd === 'table') {
+          const top = blockOf(ed);
+          if (top && top.tagName === 'TABLE') { const r = document.createRange(); r.setStartAfter(top); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+          document.execCommand('insertHTML', false, tableHTML());
+          const tbls = $$('table', ed); const tb = tbls.find((t) => t.querySelector('th') && !htmlToText(t.outerHTML).trim()) || tbls.at(-1);
+          if (tb) caretIn(tb.querySelector('th,td'), true);
+        }
+        changed(ed);
+      };
+      const tableOp = (op) => {
+        const ed = restore(); const cell = inTag('td,th'); if (!cell) return;
+        const tr = cell.parentElement, table = cell.closest('table'); const ci = [...tr.children].indexOf(cell);
+        const rows = [...table.querySelectorAll('tr')];
+        if (op === 'row') { const nr = document.createElement('tr'); for (let k = 0; k < tr.children.length; k++) nr.insertAdjacentHTML('beforeend', '<td><br></td>'); tr.after(nr); caretIn(nr.children[ci] || nr.firstChild, true); }
+        if (op === 'col') { rows.forEach((r, ri) => { const c = document.createElement(r.querySelector('th') && ri === 0 ? 'th' : 'td'); c.innerHTML = '<br>'; (r.children[ci] || r.lastElementChild).after(c); }); caretIn(tr.children[ci + 1], true); }
+        if (op === 'delrow') { if (rows.length <= 1) table.remove(); else { const nx = tr.nextElementSibling || tr.previousElementSibling; tr.remove(); caretIn(nx.children[Math.min(ci, nx.children.length - 1)], true); } }
+        if (op === 'delcol') { if (tr.children.length <= 1) table.remove(); else { rows.forEach((r) => r.children[ci]?.remove()); caretIn(tr.children[Math.max(0, ci - 1)], true); } }
+        if (op === 'del') { const after = table.nextElementSibling; table.remove(); if (after) caretIn(after, true); }
+        changed(ed);
+      };
+      $$('[data-fmt]', el).forEach((b) => { b.addEventListener('mousedown', (e) => e.preventDefault()); b.onclick = () => fmt(b.dataset.fmt); });
+      $$('[data-tbl]', el).forEach((b) => { b.addEventListener('mousedown', (e) => e.preventDefault()); b.onclick = () => tableOp(b.dataset.tbl); });
+
+      // ---- Insertar tarea/reunión donde está el cursor
       const insert = (k, idv = null) => {
+        syncTexts();
         const i = Math.min(last.i, blocks.length - 1); const b = blocks[i]; const nb = { k, id: idv };
-        let at;
         if (b.k === 'x') {
-          const before = b.text.slice(0, last.pos).replace(/\n$/, ''), after = b.text.slice(last.pos).replace(/^\n/, '');
+          const ed = ned.querySelector(`.nt-rich[data-i="${i}"]`);
+          let before = ed ? ed.innerHTML : b.text, after = '';
+          if (ed && last.range && ed.contains(last.range.startContainer) && ed.lastChild) {
+            let top = last.range.startContainer; while (top && top.parentNode !== ed && top !== ed) top = top.parentNode;
+            const tail = document.createRange();
+            if (top && top !== ed && /^(TABLE|UL|OL)$/.test(top.nodeName)) tail.setStartAfter(top); else tail.setStart(last.range.startContainer, last.range.startOffset);
+            tail.setEndAfter(ed.lastChild);
+            const tmp = document.createElement('div'); tmp.appendChild(tail.extractContents());
+            after = tmp.innerHTML; before = ed.innerHTML;
+          }
           const parts = [];
-          if (before) parts.push({ k: 'x', text: before });
+          if (!isEmptyHtml(before)) parts.push({ k: 'x', text: before });
           parts.push(nb);
-          parts.push({ k: 'x', text: after });
-          blocks.splice(i, 1, ...parts); at = i + (before ? 1 : 0);
-        } else { blocks.splice(i + 1, 0, nb); at = i + 1; if (blocks.at(-1).k !== 'x') blocks.push({ k: 'x', text: '' }); }
-        // une textos vacíos consecutivos sobrantes
-        blocks = blocks.filter((x, j) => !(x.k === 'x' && x.text === '' && blocks[j + 1]?.k === 'x'));
-        at = blocks.indexOf(nb);
-        last = { i: at, pos: 0 };
-        renderAll(k === 't' ? { i: at, pos: 0 } : null);
-        if (k !== 't') { const nx = blocks[at + 1]; if (nx?.k === 'x') { last = { i: at + 1, pos: 0 }; } }
+          parts.push({ k: 'x', text: isEmptyHtml(after) ? '' : after });
+          blocks.splice(i, 1, ...parts);
+        } else { blocks.splice(i + 1, 0, nb); }
+        blocks = blocks.filter((x, j) => !(x.k === 'x' && isEmptyHtml(x.text) && blocks[j + 1]?.k === 'x'));
+        mergeTexts();
+        const at = blocks.indexOf(nb);
+        last = { i: k === 't' ? at : at + 1, range: null };
+        renderAll(k === 't' ? { i: at } : null);
         dirty();
         return nb;
       };
@@ -520,8 +669,7 @@ export function notaSheet(n) {
       // ---- Tareas escritas dentro de la nota
       const taskTimers = new WeakMap();
       const commitTask = (b, value, final) => {
-        const txt = value.trim();
-        if (!txt) return;
+        const txt = value.trim(); if (!txt) return;
         const p = final ? parseQuick(txt) : { texto: txt, vence: null };
         const rec = { texto: p.texto || txt };
         if (p.vence) { rec.vence = p.vence; rec.remindAt = remindAtTarea({ vence: p.vence, hecha: false }); }
@@ -533,19 +681,78 @@ export function notaSheet(n) {
         return p;
       };
 
-      ned.addEventListener('focusin', (e) => {
-        const blk = e.target.closest('[data-i]'); if (!blk || !e.target.matches('textarea,input.nt-tin')) return;
-        last = { i: +blk.dataset.i, pos: e.target.selectionStart ?? 0 };
-      });
-      ['keyup', 'click', 'select'].forEach((ev) => ned.addEventListener(ev, (e) => {
-        const blk = e.target.closest?.('[data-i]'); if (blk && e.target.matches('textarea,input.nt-tin')) last = { i: +blk.dataset.i, pos: e.target.selectionStart ?? 0 };
-      }));
+      // ---- Eventos del texto con formato
       ned.addEventListener('input', (e) => {
         const blk = e.target.closest('[data-i]'); if (!blk) return; const b = blocks[+blk.dataset.i];
-        if (e.target.matches('textarea')) { b.text = e.target.value; autosize(e.target); dirty(); }
-        else if (e.target.matches('.nt-tin')) {
+        if (blk.classList.contains('nt-rich')) {
+          // Atajos al escribir al inicio de una línea: "# ", "## ", "- ", "[] "
+          if (e.inputType === 'insertText' && e.data === ' ') {
+            const top = blockOf(blk); const txt = (top ? top.textContent : blk.textContent).replace(/ /g, ' ');
+            const m = txt.match(/^(##|#|-|\*|\[\]) $/);
+            if (m) {
+              const tgt = top || blk;
+              if (top) top.innerHTML = '<br>'; else blk.innerHTML = '<div><br></div>';
+              caretIn(top || blk.firstChild, true);
+              if (m[1] === '#') document.execCommand('formatBlock', false, '<h2>');
+              else if (m[1] === '##') document.execCommand('formatBlock', false, '<h3>');
+              else if (m[1] === '-' || m[1] === '*') document.execCommand('insertUnorderedList');
+              else if (m[1] === '[]') { if (top) top.remove(); onSel(); insert('t'); return; }
+              void tgt;
+            }
+          }
+          changed(blk);
+        } else if (e.target.matches('.nt-tin')) {
           b.draft = e.target.value;
           clearTimeout(taskTimers.get(b)); taskTimers.set(b, setTimeout(() => commitTask(b, e.target.value, false), 600));
+        }
+      });
+      ned.addEventListener('paste', (e) => {
+        const blk = e.target.closest?.('.nt-rich'); if (!blk) return;
+        e.preventDefault();
+        const html = e.clipboardData.getData('text/html'), txt = e.clipboardData.getData('text/plain');
+        if (html) document.execCommand('insertHTML', false, sanitize(html));
+        else if (/\t/.test(txt) && /\n/.test(txt.trim())) { // filas copiadas de Excel/Sheets → tabla
+          const rows = txt.trim().split(/\r?\n/).map((r) => r.split('\t'));
+          document.execCommand('insertHTML', false, `<table><tbody>${rows.map((r, ri) => `<tr>${r.map((c) => (ri ? `<td>${escH(c)}</td>` : `<th>${escH(c)}</th>`)).join('')}</tr>`).join('')}</tbody></table><div><br></div>`);
+        } else document.execCommand('insertText', false, txt);
+        changed(blk);
+      });
+      ned.addEventListener('keydown', (e) => {
+        const rich = e.target.closest?.('.nt-rich');
+        if (rich) {
+          const cell = inTag('td,th');
+          if (e.key === 'Tab' && cell) { // moverse entre celdas
+            e.preventDefault();
+            const cells = [...cell.closest('table').querySelectorAll('th,td')]; const k = cells.indexOf(cell);
+            const nx = cells[k + (e.shiftKey ? -1 : 1)];
+            if (nx) caretIn(nx, false); else if (!e.shiftKey) tableOp('row');
+            return;
+          }
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { setTimeout(() => changed(rich), 0); }
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') { e.preventDefault(); fmt('mark'); }
+          setTimeout(follow, 0);
+          return;
+        }
+        if (!e.target.matches('.nt-tin')) return;
+        const i = +e.target.closest('[data-i]').dataset.i; const b = blocks[i];
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (!e.target.value.trim()) { // Enter en tarea vacía: vuelve al texto normal
+            syncTexts(); blocks.splice(i, 1);
+            let ti = i, start = true;
+            if (blocks[i - 1]?.k === 'x') { ti = i - 1; blocks[ti].text += '<div><br></div>'; start = false; mergeTexts(); }
+            else if (blocks[i]?.k === 'x') blocks[i].text = '<div><br></div>' + blocks[i].text;
+            else blocks.splice(i, 0, { k: 'x', text: '<div><br></div>' });
+            last = { i: ti, range: null }; renderAll({ i: ti, start }); dirty(); return;
+          }
+          clearTimeout(taskTimers.get(b)); commitTask(b, e.target.value, true);
+          last = { i, range: null }; insert('t');
+        } else if (e.key === 'Backspace' && !e.target.value) {
+          e.preventDefault(); syncTexts();
+          if (b.id) remove('tareas', b.id);
+          blocks.splice(i, 1);
+          const pi = Math.max(0, i - 1); mergeTexts();
+          renderAll({ i: Math.min(pi, blocks.length - 1) }); dirty();
         }
       });
       ned.addEventListener('focusout', (e) => {
@@ -555,29 +762,9 @@ export function notaSheet(n) {
         const p = commitTask(b, e.target.value, true);
         if (p?.vence) setTimeout(refreshEmbeds, 50);
       });
-      ned.addEventListener('keydown', (e) => {
-        if (!e.target.matches('.nt-tin')) return;
-        const i = +e.target.closest('[data-i]').dataset.i; const b = blocks[i];
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          if (!e.target.value.trim()) { // Enter en tarea vacía: vuelve al texto normal
-            blocks.splice(i, 1);
-            let ti, pos;
-            if (blocks[i - 1]?.k === 'x') { ti = i - 1; blocks[ti].text += '\n'; pos = blocks[ti].text.length; mergeTexts(); }
-            else if (blocks[i]?.k === 'x') { ti = i; if (blocks[i].text) blocks[i].text = '\n' + blocks[i].text; pos = 0; }
-            else { blocks.splice(i, 0, { k: 'x', text: '' }); ti = i; pos = 0; }
-            last = { i: ti, pos }; renderAll({ i: ti, pos }); dirty(); return;
-          }
-          clearTimeout(taskTimers.get(b)); commitTask(b, e.target.value, true);
-          last = { i, pos: 0 }; insert('t'); // nueva tarea debajo, como una checklist
-        } else if (e.key === 'Backspace' && !e.target.value) {
-          e.preventDefault();
-          if (b.id) remove('tareas', b.id);
-          blocks.splice(i, 1);
-          const pi = Math.max(0, i - 1); const caret = blocks[pi]?.k === 'x' ? blocks[pi].text.length : undefined;
-          mergeTexts();
-          renderAll({ i: Math.min(pi, blocks.length - 1), pos: caret }); dirty();
-        }
+      ned.addEventListener('focusin', (e) => {
+        if (e.target.matches('.nt-tin')) last = { i: +e.target.closest('[data-i]').dataset.i, range: null };
+        follow();
       });
       ned.addEventListener('change', (e) => {
         if (!e.target.matches('[data-tk]')) return;
@@ -588,12 +775,10 @@ export function notaSheet(n) {
       });
       ned.addEventListener('click', (e) => {
         const blk = e.target.closest('[data-i]');
-        if (!blk) { // clic en espacio vacío: ir al final
-          if (e.target === ned) { const lt = $$('.nt-text', ned).at(-1); lt?.focus(); }
-          return;
-        }
+        if (!blk) { if (e.target === ned) { const lt = $$('.nt-rich', ned).at(-1); if (lt) caretIn(lt, false); } return; }
         const i = +blk.dataset.i; const b = blocks[i];
         if (e.target.closest('[data-unlink]')) {
+          syncTexts();
           if (b.k === 'r' && get('reuniones', b.id)) update('reuniones', b.id, { notaId: DEL });
           if (b.k === 'm' && get('movimientos', b.id)) update('movimientos', b.id, { notaId: DEL });
           blocks.splice(i, 1); mergeTexts();
@@ -605,9 +790,9 @@ export function notaSheet(n) {
         }
       });
 
-      // ---- Barra de botones
+      // ---- Insertar tarea / reunión
       $$('[data-ins]', el).forEach((btn) => {
-        btn.addEventListener('mousedown', (e) => e.preventDefault()); // no perder el cursor
+        btn.addEventListener('mousedown', (e) => e.preventDefault());
         btn.onclick = () => {
           const k = btn.dataset.ins;
           if (k === 't') return insert('t');
@@ -618,20 +803,24 @@ export function notaSheet(n) {
       });
 
       $('#nt', el).addEventListener('input', dirty);
+      $('#nt', el).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const f = $$('.nt-rich', ned)[0]; if (f) caretIn(f, true); } });
       $$('[data-col]', el).forEach((b) => b.onclick = () => { d.color = b.dataset.col; $$('[data-col]', el).forEach((x) => x.setAttribute('aria-pressed', x === b)); save(); });
       $('[data-pin]', el).onclick = (e) => { d.fijada = !d.fijada; e.target.textContent = d.fijada ? '📌 Fijada' : '📌 Fijar'; save(); };
-      $('[data-del]', el)?.addEventListener('click', async () => {
+      $('[data-del]', el)?.addEventListener('click', () => {
         const linked = blocks.filter((b) => b.k === 't' && b.id && get('tareas', b.id)).length;
         deleted = true; api.close(); const cur = get('notas', id); remove('notas', id);
         toast(linked ? `Nota eliminada (sus ${linked} tareas siguen en Tareas)` : 'Nota eliminada', { action: 'Deshacer', onAction: () => { const { id: _, ...data } = cur; set('notas', id, data, false); } });
       });
-      renderAll(n ? null : { i: 0, pos: 0 });
+      document.execCommand('defaultParagraphSeparator', false, 'div');
+      renderAll(n ? null : { i: 0 });
       off = store.on((c) => { if (['tareas', 'reuniones', 'movimientos'].includes(c)) refreshEmbeds(); });
+      window.visualViewport?.addEventListener('resize', follow);
       flush = () => {
         const a = document.activeElement; if (a?.matches?.('.nt-tin')) a.blur();
         if ($('#ns', el)?.textContent === 'Guardando…') save();
+        window.visualViewport?.removeEventListener('resize', follow);
       };
     },
-    onClose() { flush?.(); off?.(); }
+    onClose() { flush?.(); off?.(); offSel?.(); }
   });
 }

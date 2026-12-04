@@ -118,6 +118,8 @@ export function openSheet({ title, body, foot = '', onMount, onClose, label }) {
   document.addEventListener('keydown', onKey);
   wrap.querySelector('.scrim').addEventListener('click', () => api.close());
   sheet.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) api.close(); });
+  const follow = () => requestAnimationFrame(() => keepCaretVisible(sheet));
+  sheet.addEventListener('input', follow); sheet.addEventListener('focusin', () => setTimeout(follow, 250));
   sheetStack.push(api);
   if (!history.state?.sheet) history.pushState({ sheet: true }, '');
   onMount?.(sheet, api);
@@ -161,3 +163,23 @@ export function moneyInput(input) {
   };
   input.addEventListener('input', f); f();
 }
+
+/** Mantiene visible la línea donde estás escribiendo (no la tapa la barra ni el teclado) */
+export function keepCaretVisible(sheet) {
+  const sel = getSelection(); const a = document.activeElement;
+  if (!sheet || !a || !sheet.contains(a)) return;
+  let rect = null;
+  if (a.isContentEditable && sel.rangeCount) {
+    const r = sel.getRangeAt(0).cloneRange(); r.collapse(false);
+    rect = r.getClientRects()[0];
+    if (!rect || (!rect.height && !rect.top)) { const n = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement; rect = n?.getBoundingClientRect(); }
+  } else rect = a.getBoundingClientRect();
+  if (!rect) return;
+  const foot = sheet.querySelector('.sheet-foot');
+  const vv = window.visualViewport;
+  const bottom = Math.min(foot ? foot.getBoundingClientRect().top : innerHeight, vv ? vv.offsetTop + vv.height : innerHeight) - 16;
+  const top = sheet.getBoundingClientRect().top + 56;
+  if (rect.bottom > bottom) sheet.scrollTop += rect.bottom - bottom;
+  else if (rect.top < top) sheet.scrollTop -= top - rect.top;
+}
+

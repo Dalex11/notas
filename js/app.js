@@ -2,7 +2,7 @@
 import { store, initStore, signIn, isCloudConfigured, get } from './store.js';
 import { $, $$, esc, money, openSheet, toast, closeAllSheets, relDay, fmtTime, emptyState, ym } from './ui.js';
 import { viewResumen, viewMovimientos, viewFijos, viewCuentas, movSheet, reviewFlow } from './finanzas.js';
-import { viewHoy, viewCalendario, viewTareas, viewNotas, tareaSheet, notaSheet, reunionSheet, reunionEdit } from './agenda.js';
+import { viewHoy, viewCalendario, viewTareas, viewNotas, tareaSheet, notaSheet, reunionSheet, reunionEdit, notePreview } from './agenda.js';
 import { viewAjustes, applyTheme } from './ajustes.js';
 import { initNotify } from './notify.js';
 
@@ -116,7 +116,7 @@ function searchSheet() {
         const R = [
           ['Reuniones', store.data.reuniones.filter((r) => has(r.titulo, r.lugar, r.notas, r.descripcion)).slice(0, 5).map((r) => [`reu:${r.id}`, '📅', r.titulo, `${relDay(r.inicio)}, ${fmtTime(r.inicio)}`])],
           ['Tareas', store.data.tareas.filter((t) => has(t.texto, t.notas, t.lista)).slice(0, 6).map((t) => [`tar:${t.id}`, t.hecha ? '☑️' : '⬜', t.texto, t.vence ? relDay(t.vence) : ''])],
-          ['Notas', store.data.notas.filter((n) => has(n.titulo, n.contenido)).slice(0, 6).map((n) => [`not:${n.id}`, '📝', n.titulo || (n.contenido || '').slice(0, 40), ''])],
+          ['Notas', store.data.notas.filter((n) => has(n.titulo, notePreview(n))).slice(0, 6).map((n) => [`not:${n.id}`, '📝', n.titulo || notePreview(n).slice(0, 40), ''])],
           ['Movimientos', store.data.movimientos.filter((m) => has(m.concepto, m.categoria, String(m.monto))).sort((a, b) => b.fecha - a.fecha).slice(0, 8).map((m) => [`mov:${m.id}`, m.tipo === 'ingreso' ? '🟢' : '🔴', m.concepto || m.categoria, `${money(m.monto)} · ${relDay(m.fecha)}`])]
         ].filter(([, v]) => v.length);
         box.innerHTML = R.length ? R.map(([k, v]) => `<p class="small muted" style="font-weight:700;margin:12px 2px 6px">${k}</p><div class="list">${v.map(([id, e, t, s]) => `<button class="row" data-go="${esc(id)}"><span class="avatar">${e}</span><span class="grow"><span class="title">${esc(t)}</span><span class="sub">${esc(s)}</span></span></button>`).join('')}</div>`).join('')
@@ -152,6 +152,9 @@ function startApp() {
 
 async function boot() {
   applyTheme();
+  // Teclado del celular: la hoja de edición sube por encima del teclado (iPhone)
+  const vv = window.visualViewport;
+  if (vv) { const kb = () => document.documentElement.style.setProperty('--kb', Math.max(0, innerHeight - vv.height - vv.offsetTop) + 'px'); vv.addEventListener('resize', kb); vv.addEventListener('scroll', kb); }
   $('#spOrg').onclick = () => { location.hash = sessionStorage.getItem('mipanel:last-org') || '#/hoy'; };
   $('#spFin').onclick = () => { location.hash = sessionStorage.getItem('mipanel:last-fin') || '#/fin'; };
   $('#btnSearch').onclick = searchSheet;

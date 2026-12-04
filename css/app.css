@@ -189,7 +189,7 @@ textarea.input { min-height: 120px; resize: vertical; line-height: 1.5; }
 
 /* Sheet / dialog */
 .scrim { position: fixed; inset: 0; background: rgba(20,10,5,.45); z-index: 50; animation: fade .2s; }
-.sheet { position: fixed; z-index: 51; left: 0; right: 0; bottom: 0; max-height: 92dvh; overflow: auto; background: var(--surface); border-radius: 24px 24px 0 0;
+.sheet { position: fixed; z-index: 51; left: 0; right: 0; bottom: var(--kb, 0px); max-height: calc(92dvh - var(--kb, 0px)); scroll-padding-bottom: 110px; overflow: auto; background: var(--surface); border-radius: 24px 24px 0 0;
   padding: 8px 18px calc(20px + var(--safe-b)); box-shadow: var(--shadow-lg); animation: up .25s cubic-bezier(.2,.8,.2,1); overscroll-behavior: contain; }
 .sheet .grab { width: 40px; height: 5px; border-radius: 9px; background: var(--line); margin: 4px auto 10px; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
@@ -405,3 +405,26 @@ table.mini td.num, .viz-table td.num { text-align: right; }
 body:has(.selbar) .fab { display: none; }
 
 .cents { font-size: .62em; font-weight: 700; opacity: .85; margin-left: 1px; }
+
+/* Editor con formato */
+.nt-rich { outline: none; min-height: 1.6em; padding: 4px 0; line-height: 1.6; font-size: 16px; overflow-wrap: anywhere; }
+.nt-rich:empty::before { content: attr(data-ph); color: var(--text-3); pointer-events: none; }
+.nt-rich h2 { font-size: 1.35rem; font-weight: 800; margin: 14px 0 4px; line-height: 1.25; }
+.nt-rich h3 { font-size: 1.1rem; font-weight: 700; margin: 10px 0 2px; color: var(--text-2); }
+.nt-rich h2:first-child, .nt-rich h3:first-child { margin-top: 4px; }
+.nt-rich b, .nt-rich strong { font-weight: 800; }
+.nt-rich mark, .ntools mark { background: #FFE066; color: #1F1A17; border-radius: 3px; padding: 0 2px; }
+.nt-rich ul, .nt-rich ol { margin: 4px 0; padding-left: 24px; }
+.nt-rich li { margin: 2px 0; }
+.nt-rich table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: .95rem; display: block; overflow-x: auto; }
+.nt-rich th, .nt-rich td { border: 1px solid var(--line); padding: 6px 8px; min-width: 70px; vertical-align: top; text-align: left; }
+.nt-rich th { background: var(--surface-2); font-weight: 700; }
+.nt-rich td:focus-within, .nt-rich th:focus-within { outline: 2px solid var(--brand); outline-offset: -2px; }
+.ntools-wrap { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+.ntools .sep { width: 1px; background: var(--line); flex: none; margin: 4px 2px; }
+.ntools .tl { align-self: center; white-space: nowrap; }
+.ntools button[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.ntools button[aria-pressed="true"] mark { background: transparent; color: inherit; }
+#tblTools { padding: 6px; background: var(--surface-2); border-radius: 12px; }
+.ntools-wrap > .ntools:last-child { flex-wrap: wrap; overflow: visible; }
+.ntools-wrap .ntools button { min-height: 34px; padding: 0 10px; }
