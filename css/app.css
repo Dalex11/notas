@@ -428,3 +428,26 @@ body:has(.selbar) .fab { display: none; }
 #tblTools { padding: 6px; background: var(--surface-2); border-radius: 12px; }
 .ntools-wrap > .ntools:last-child { flex-wrap: wrap; overflow: visible; }
 .ntools-wrap .ntools button { min-height: 34px; padding: 0 10px; }
+
+/* Grupos de tareas */
+.gdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; vertical-align: 0; }
+.gdot.big { width: 16px; height: 16px; }
+.gtag { display: inline-flex; align-items: center; gap: 5px; font-size: .72rem; font-weight: 800; letter-spacing: .02em; padding: 1px 8px 1px 6px; border-radius: 99px; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line); white-space: nowrap; vertical-align: 1px; cursor: inherit; }
+.gtag i { width: 8px; height: 8px; border-radius: 50%; }
+.chip .gdot { margin-right: 2px; }
+.gchips { flex-wrap: wrap; overflow: visible; }
+.gsec { margin-top: 14px; }
+.gsec-h { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; border: 0; background: transparent; padding: 4px 4px; cursor: pointer; color: var(--text); text-align: left; flex-wrap: wrap; }
+.gsec-h strong { font-size: 1rem; letter-spacing: .02em; }
+.gsec-h .gcount { min-width: 24px; height: 22px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); font-size: .78rem; font-weight: 700; display: grid; place-items: center; padding: 0 7px; }
+.gsec-h .chev { width: 20px; height: 20px; color: var(--text-3); transition: transform .2s; }
+.gsec-h[aria-expanded="false"] .chev { transform: rotate(-90deg); }
+.gsec .list { border-left: 4px solid var(--gc); }
+.gadd { margin-top: 4px; }
+.qadd .qa-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 2px 0; min-height: 1.2em; }
+.qadd .qa-g { min-height: 34px; font-size: .82rem; }
+.qadd .qa-g .gtag { border: 0; background: transparent; padding: 0; font-size: .82rem; }
+.nt-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: -6px 0 6px; }
+.nt-meta .tag { margin: 0; }
+.nt-meta .gtag { cursor: pointer; }
+.qadd > svg { top: 24px; }

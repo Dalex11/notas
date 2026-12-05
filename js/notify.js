@@ -77,7 +77,7 @@ function localTick() {
   }
   for (const t of store.data.tareas) {
     if (t.remindAt && t.remindAt <= now && !t.hecha && t.remindAt > now - 6 * 36e5)
-      fire('t' + t.id + t.vence, `✅ ${t.texto}`, t.vence > now ? `Vence ${relTime(t.vence)}` : 'Vence ahora', './#/tareas');
+      fire('t' + t.id + t.vence, `✅ ${t.lista ? t.lista + ' · ' : ''}${t.texto}`, t.vence > now ? `Vence ${relTime(t.vence)}` : 'Vence ahora', './#/tareas');
   }
   for (const k of Object.keys(sent)) if (now - sent[k] > 7 * 864e5) delete sent[k];
   localStorage.setItem(LS_SENT, JSON.stringify(sent));

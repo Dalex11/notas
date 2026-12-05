@@ -5,6 +5,7 @@ import { viewResumen, viewMovimientos, viewFijos, viewCuentas, movSheet, reviewF
 import { viewHoy, viewCalendario, viewTareas, viewNotas, tareaSheet, notaSheet, reunionSheet, reunionEdit, notePreview } from './agenda.js';
 import { viewAjustes, applyTheme } from './ajustes.js';
 import { initNotify } from './notify.js';
+import { migrarGrupos } from './grupos.js';
 
 const I = {
   hoy: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -145,6 +146,7 @@ function startApp() {
   if (started) return; started = true;
   render();
   initNotify();
+  migrarGrupos().catch((e) => console.warn('grupos', e));
   // Si llegan movimientos del banco mientras la app está abierta, avisar
   let lastRev = store.data.movimientos.filter((m) => m.revisar).length;
   store.on((c) => { if (c !== 'movimientos') return; const n = store.data.movimientos.filter((m) => m.revisar).length; if (n > lastRev) toast(`✉️ ${n - lastRev} movimiento${n - lastRev > 1 ? 's' : ''} nuevo${n - lastRev > 1 ? 's' : ''} de Bancolombia`, { action: 'Revisar', onAction: reviewFlow, ms: 8000 }); lastRev = n; });

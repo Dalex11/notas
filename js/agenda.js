@@ -4,6 +4,7 @@ import { esc, money, moneyHTML, keepCaretVisible, openSheet, confirmSheet, toast
   relDay, relTime, monthName, toDateInput, toTimeInput, fromInputs, debounce, $, $$ } from './ui.js';
 import { plan, fijoEstado, anualEstado, movSheet } from './finanzas.js';
 import { notifState, askNotifications } from './notify.js';
+import { grupos, grupoDe, gtag, autoGrupo, hashGrupo, grupoChips, bindGrupoChips, pickGrupo, gruposSheet } from './grupos.js';
 
 // ====================== Lógica ======================
 const activas = () => store.data.reuniones.filter((r) => r.estado !== 'cancelada' && !r.oculta);
@@ -66,7 +67,10 @@ function taskRow(t) {
     <input type="checkbox" class="tick" data-tick="${esc(t.id)}" ${t.hecha ? 'checked' : ''} aria-label="Completar: ${esc(t.texto)}">
     <button class="grow" data-task="${esc(t.id)}" style="all:unset;cursor:pointer;flex:1;min-width:0;padding:8px 0">
       <span class="title" style="display:block">${t.prioridad === 'alta' ? '🔴 ' : ''}${esc(t.texto)}</span>
-      <span class="sub" style="display:block">${t.vence ? `<span class="${over ? 'neg' : ''}">${over ? 'Venció ' : ''}${relDay(t.vence)}${t.vence % DAY !== 0 ? ', ' + fmtTime(t.vence) : ''}</span>` : ''}${t.lista ? ` · ${esc(t.lista)}` : ''}${reu ? ` · 🗓 ${esc(reu.titulo)}` : ''}${t.notaId && get('notas', t.notaId) ? ` · 📝 ${esc(get('notas', t.notaId).titulo || 'Nota')}` : t.notas ? ' · 📝' : ''}</span>
+      <span class="sub" style="display:block">${t.lista && grupoDe(t.lista) && !taskRow.hideGroup ? gtag(t.lista) + ' ' : ''}${[
+        t.vence ? `<span class="${over ? 'neg' : ''}">${over ? 'Venció ' : ''}${relDay(t.vence)}${t.vence % DAY !== 0 ? ', ' + fmtTime(t.vence) : ''}</span>` : '',
+        reu ? `🗓 ${esc(reu.titulo)}` : '',
+        t.notaId && get('notas', t.notaId) ? `📝 ${esc(get('notas', t.notaId).titulo || 'Nota')}` : t.notas ? '📝' : ''].filter(Boolean).join(' · ')}</span>
     </button></div>`;
 }
 function bindRows(root) {
@@ -80,21 +84,37 @@ export function toggleTask(t, hecha) {
   update('tareas', t.id, patch);
   if (hecha) toast(`✓ ${t.texto}`, { action: 'Deshacer', onAction: () => update('tareas', t.id, { hecha: false, hechaEn: DEL, remindAt: remindAtTarea({ ...t, hecha: false }) }) });
 }
-function quickAdd(placeholder = 'Agregar tarea… ej: "Pagar Tigo mañana 8am"', extra = {}) {
-  return `<form class="search-box" data-quick style="margin-bottom:12px">
+function quickAdd(placeholder = 'Agregar tarea… ej: "Pagar Tigo mañana 8am #sedoc"', extra = {}) {
+  const g = extra.lista || '';
+  return `<form class="search-box qadd" data-quick data-grp="${esc(g)}" style="margin-bottom:12px">
     <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     <input class="input" name="q" placeholder="${esc(placeholder)}" aria-label="Nueva tarea rápida" autocomplete="off" enterkeyhint="done" data-extra='${esc(JSON.stringify(extra))}'>
-    <span class="hint" data-prev style="display:block;min-height:1.2em;padding:4px 4px 0"></span></form>`;
+    <span class="qa-row"><button type="button" class="chip qa-g" data-qg aria-label="Elegir grupo">${g ? gtag(g) : '📁 Grupo: automático'}</button>
+    <span class="hint" data-prev></span></span></form>`;
 }
 function bindQuick(root) {
   $$('[data-quick]', root).forEach((f) => {
     const i = f.q; const prev = $('[data-prev]', f);
-    i.oninput = () => { const p = parseQuick(i.value); prev.textContent = p.vence ? `📅 ${relDay(p.vence)}${p.conHora ? ', ' + fmtTime(p.vence) : ''} — Enter para guardar` : i.value ? 'Enter para guardar' : ''; };
+    const extra = () => JSON.parse(i.dataset.extra || '{}');
+    const grupoFinal = (texto) => {
+      const h = hashGrupo(texto);
+      const ex = extra(); const reu = ex.reunionId && get('reuniones', ex.reunionId);
+      return { texto: h.texto, grupo: h.grupo || f.dataset.grp || autoGrupo(h.texto, reu?.titulo) };
+    };
+    i.oninput = () => {
+      const g = grupoFinal(i.value); const p = parseQuick(g.texto);
+      prev.innerHTML = i.value ? `${g.grupo && !f.dataset.grp ? gtag(g.grupo) + ' ' : ''}${p.vence ? `📅 ${relDay(p.vence)}${p.conHora ? ', ' + fmtTime(p.vence) : ''} · ` : ''}Enter para guardar` : '';
+    };
+    $('[data-qg]', f).onclick = async () => {
+      const g = await pickGrupo(f.dataset.grp); if (g === null) return;
+      f.dataset.grp = g; $('[data-qg]', f).innerHTML = g ? gtag(g) : '📁 Grupo: automático'; i.focus(); i.oninput();
+    };
     f.onsubmit = (e) => {
-      e.preventDefault(); const p = parseQuick(i.value); if (!p.texto) return;
-      const t = { texto: p.texto, hecha: false, ...JSON.parse(i.dataset.extra || '{}') };
+      e.preventDefault(); const g = grupoFinal(i.value); const p = parseQuick(g.texto); if (!p.texto) return;
+      const t = { texto: p.texto, hecha: false, ...extra() };
+      if (g.grupo) t.lista = g.grupo; else delete t.lista;
       if (p.vence) { t.vence = p.vence; const ra = remindAtTarea(t); if (ra !== DEL) t.remindAt = ra; }
-      add('tareas', t); i.value = ''; prev.textContent = ''; toast('Tarea agregada');
+      add('tareas', t); i.value = ''; prev.textContent = ''; toast(g.grupo ? `Tarea agregada a ${g.grupo}` : 'Tarea agregada');
     };
   });
 }
@@ -288,30 +308,64 @@ export function reunionEdit(r, day, opts = {}) {
 }
 
 // ====================== Vista: Tareas ======================
-const tv = { filtro: 'pendientes', lista: '' };
+const tv = { filtro: 'pendientes', lista: '', modo: localStorage.getItem('mipanel:tareasModo') || 'grupo' };
+const plegados = new Set(JSON.parse(localStorage.getItem('mipanel:gruposPlegados') || '[]'));
 export function viewTareas(main, params) {
   const all = store.data.tareas;
-  const listas = [...new Set(all.map((t) => t.lista).filter(Boolean))];
   let ts = all.filter((t) => (tv.filtro === 'hechas' ? t.hecha : !t.hecha));
-  if (tv.lista) ts = ts.filter((t) => t.lista === tv.lista);
+  if (tv.lista === '__none') ts = ts.filter((t) => !grupoDe(t.lista)); else if (tv.lista) ts = ts.filter((t) => grupoDe(t.lista)?.nombre === tv.lista);
   const sod = startOfDay();
-  const buckets = tv.filtro === 'hechas' ? [['Completadas', ts.sort((a, b) => (b.hechaEn || 0) - (a.hechaEn || 0))]] : [
-    ['Vencidas', ts.filter((t) => t.vence && t.vence < sod)], ['Hoy', ts.filter((t) => t.vence && sameDay(t.vence, sod))],
-    ['Mañana', ts.filter((t) => t.vence && sameDay(t.vence, sod + DAY))], ['Próximos 7 días', ts.filter((t) => t.vence >= sod + 2 * DAY && t.vence < sod + 7 * DAY)],
-    ['Más adelante', ts.filter((t) => t.vence >= sod + 7 * DAY)], ['Sin fecha', ts.filter((t) => !t.vence)]
-  ].map(([k, v]) => [k, v.sort((a, b) => (a.vence || 0) - (b.vence || 0) || (a.prioridad === 'alta' ? -1 : 1))]);
+  const ord = (a, b) => (a.vence || 9e15) - (b.vence || 9e15) || (a.prioridad === 'alta' ? -1 : b.prioridad === 'alta' ? 1 : 0) || (a.creado || 0) - (b.creado || 0);
   const nPend = all.filter((t) => !t.hecha).length;
+  const cuenta = (n) => all.filter((t) => !t.hecha && (n === '__none' ? !grupoDe(t.lista) : grupoDe(t.lista)?.nombre === n)).length;
+  const sinGrupo = cuenta('__none');
+  let body;
+  if (!ts.length) body = emptyState(tv.filtro === 'hechas' ? '📭' : '🎉', tv.filtro === 'hechas' ? 'Aún no completas tareas' : '¡Todo listo!', tv.filtro === 'hechas' ? 'Las tareas que marques aparecerán aquí.' : 'Escribe arriba, por ejemplo: "Llamar a Cristian viernes 3pm #sedoc".');
+  else if (tv.filtro === 'hechas') body = `<div class="list">${ts.sort((a, b) => (b.hechaEn || 0) - (a.hechaEn || 0)).map(taskRow).join('')}</div>`;
+  else if (tv.modo === 'grupo' && !tv.lista) {
+    const secs = [...grupos().map((g) => ({ k: g.nombre, g, items: ts.filter((t) => grupoDe(t.lista)?.nombre === g.nombre) })), { k: '__none', g: null, items: ts.filter((t) => !grupoDe(t.lista)) }].filter((x) => x.items.length);
+    taskRow.hideGroup = true;
+    body = secs.map(({ k, g, items }) => {
+      const venc = items.filter((t) => t.vence && t.vence < sod).length; const hoy = items.filter((t) => t.vence && sameDay(t.vence, sod)).length;
+      const open = !plegados.has(k);
+      return `<section class="gsec" style="--gc:${g?.color || 'var(--line)'}">
+        <button class="gsec-h" data-fold="${esc(k)}" aria-expanded="${open}"><i class="gdot big" style="background:${g?.color || 'transparent'};${g ? '' : 'border:2px dashed var(--text-3)'}"></i>
+          <strong>${g ? esc(g.nombre) : 'Sin grupo'}</strong><span class="gcount">${items.length}</span>
+          ${venc ? `<span class="tag bad">${venc} vencida${venc > 1 ? 's' : ''}</span>` : ''}${hoy ? `<span class="tag warn">${hoy} hoy</span>` : ''}
+          <span class="grow"></span><svg viewBox="0 0 24 24" class="chev"><path d="m6 9 6 6 6-6"/></svg></button>
+        ${open ? `<div class="list">${items.sort(ord).map(taskRow).join('')}</div>${g ? `<button class="btn sm ghost gadd" data-gadd="${esc(g.nombre)}">+ Tarea en ${esc(g.nombre)}</button>` : '<p class="small muted" style="margin:6px 4px 0">Toca una tarea y elige su grupo, o escribe <strong>#sedoc</strong>, <strong>#sra</strong>… al crearla.</p>'}` : ''}
+      </section>`;
+    }).join('');
+    taskRow.hideGroup = false;
+  } else {
+    const buckets = [
+      ['Vencidas', ts.filter((t) => t.vence && t.vence < sod)], ['Hoy', ts.filter((t) => t.vence && sameDay(t.vence, sod))],
+      ['Mañana', ts.filter((t) => t.vence && sameDay(t.vence, sod + DAY))], ['Próximos 7 días', ts.filter((t) => t.vence >= sod + 2 * DAY && t.vence < sod + 7 * DAY)],
+      ['Más adelante', ts.filter((t) => t.vence >= sod + 7 * DAY)], ['Sin fecha', ts.filter((t) => !t.vence)]
+    ];
+    if (tv.lista) taskRow.hideGroup = true;
+    body = buckets.filter(([, v]) => v.length).map(([k, v]) => `<p class="small ${k === 'Vencidas' ? 'neg' : 'muted'}" style="margin:14px 2px 6px;font-weight:700">${k} (${v.length})</p><div class="list">${v.sort(ord).map(taskRow).join('')}</div>`).join('');
+    taskRow.hideGroup = false;
+  }
   main.innerHTML = `
-  <div class="page-head"><div><h1>Tareas</h1><p>${nPend} pendiente${nPend === 1 ? '' : 's'}</p></div></div>
-  ${quickAdd(undefined, tv.lista ? { lista: tv.lista } : {})}
+  <div class="page-head"><div><h1>Tareas</h1><p>${nPend} pendiente${nPend === 1 ? '' : 's'}</p></div>
+    ${tv.filtro === 'pendientes' && !tv.lista ? `<div class="seg" role="group" aria-label="Agrupar" style="min-width:210px"><button data-modo="grupo" aria-pressed="${tv.modo === 'grupo'}">Por grupo</button><button data-modo="fecha" aria-pressed="${tv.modo === 'fecha'}">Por fecha</button></div>` : ''}</div>
+  ${quickAdd(undefined, tv.lista && tv.lista !== '__none' ? { lista: tv.lista } : {})}
   <div class="chips"><button class="chip" data-tf="pendientes" aria-pressed="${tv.filtro === 'pendientes'}">Pendientes</button><button class="chip" data-tf="hechas" aria-pressed="${tv.filtro === 'hechas'}">Completadas</button>
-    ${listas.length ? `<span style="width:1px;background:var(--line);flex:none"></span><button class="chip" data-tl="" aria-pressed="${!tv.lista}">Todas</button>${listas.map((l) => `<button class="chip" data-tl="${esc(l)}" aria-pressed="${tv.lista === l}">${esc(l)}</button>`).join('')}` : ''}</div>
-  ${ts.length ? buckets.filter(([, v]) => v.length).map(([k, v]) => `<p class="small ${k === 'Vencidas' ? 'neg' : 'muted'}" style="margin:14px 2px 6px;font-weight:700">${k} (${v.length})</p><div class="list">${v.map(taskRow).join('')}</div>`).join('')
-    : emptyState(tv.filtro === 'hechas' ? '📭' : '🎉', tv.filtro === 'hechas' ? 'Aún no completas tareas' : '¡Todo listo!', tv.filtro === 'hechas' ? 'Las tareas que marques aparecerán aquí.' : 'Escribe arriba, por ejemplo: "Llamar a Cristian viernes 3pm".')}
+    <span style="width:1px;background:var(--line);flex:none"></span><button class="chip" data-tl="" aria-pressed="${!tv.lista}">Todos</button>
+    ${grupos().map((g) => `<button class="chip" data-tl="${esc(g.nombre)}" aria-pressed="${tv.lista === g.nombre}"><i class="gdot" style="background:${g.color}"></i>${esc(g.nombre)}${cuenta(g.nombre) ? ` <span class="faint">${cuenta(g.nombre)}</span>` : ''}</button>`).join('')}
+    ${sinGrupo ? `<button class="chip" data-tl="__none" aria-pressed="${tv.lista === '__none'}">Sin grupo <span class="faint">${sinGrupo}</span></button>` : ''}
+    <button class="chip" data-editg aria-label="Editar grupos">✏️</button></div>
+  ${tv.lista ? `<h2 style="margin:14px 2px 0;display:flex;align-items:center;gap:8px">${tv.lista === '__none' ? 'Sin grupo' : gtag(tv.lista)}</h2>` : ''}
+  ${body}
   ${tv.filtro === 'hechas' && ts.length ? '<div style="text-align:center;margin-top:14px"><button class="btn sm danger" id="clearDone">Borrar completadas</button></div>' : ''}`;
   bindRows(main); bindQuick(main);
   $$('[data-tf]', main).forEach((b) => b.onclick = () => { tv.filtro = b.dataset.tf; viewTareas(main); });
   $$('[data-tl]', main).forEach((b) => b.onclick = () => { tv.lista = b.dataset.tl; viewTareas(main); });
+  $$('[data-modo]', main).forEach((b) => b.onclick = () => { tv.modo = b.dataset.modo; localStorage.setItem('mipanel:tareasModo', tv.modo); viewTareas(main); });
+  $$('[data-fold]', main).forEach((b) => b.onclick = () => { const k = b.dataset.fold; plegados.has(k) ? plegados.delete(k) : plegados.add(k); localStorage.setItem('mipanel:gruposPlegados', JSON.stringify([...plegados])); viewTareas(main); });
+  $$('[data-gadd]', main).forEach((b) => b.onclick = () => { const f = $('[data-quick]', main); f.dataset.grp = b.dataset.gadd; $('[data-qg]', f).innerHTML = gtag(b.dataset.gadd); f.q.focus(); f.scrollIntoView({ block: 'center' }); });
+  $('[data-editg]', main).onclick = () => gruposSheet();
   $('#clearDone', main)?.addEventListener('click', async () => {
     const done = all.filter((t) => t.hecha);
     if (await confirmSheet('¿Borrar completadas?', `Se eliminarán ${done.length} tareas completadas.`)) { done.forEach((t) => remove('tareas', t.id)); toast(`${done.length} tareas eliminadas`); }
@@ -321,7 +375,6 @@ export function viewTareas(main, params) {
 
 export function tareaSheet(t, preset = {}) {
   const isNew = !t; t = t || { texto: '', hecha: false, ...preset };
-  const listas = [...new Set(store.data.tareas.map((x) => x.lista).filter(Boolean))];
   const reus = store.data.reuniones.filter((r) => r.inicio > Date.now() - 7 * DAY && !r.oculta).sort((a, b) => a.inicio - b.inicio);
   openSheet({
     title: isNew ? 'Nueva tarea' : 'Editar tarea',
@@ -332,19 +385,22 @@ export function tareaSheet(t, preset = {}) {
         ${[[-1, 'Sin aviso'], [0, 'A la hora'], [15, '15 min antes'], [60, '1 hora antes'], [180, '3 horas antes'], [1440, '1 día antes'], [2880, '2 días antes']]
           .map(([v, l]) => `<option value="${v}" ${(t.aviso ?? store.ajustes.recTarea) == v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         <div class="field"><label for="tp">Prioridad</label><select class="input" id="tp"><option value="">Normal</option><option value="alta" ${t.prioridad === 'alta' ? 'selected' : ''}>🔴 Alta</option></select></div></div>
-      <div class="two"><div class="field"><label for="tl">Lista</label><input class="input" id="tl" list="dlListas" value="${esc(t.lista || '')}" placeholder="Personal, Trabajo…"><datalist id="dlListas">${listas.map((l) => `<option value="${esc(l)}">`).join('')}</datalist></div>
-        <div class="field"><label for="tr">Reunión</label><select class="input" id="tr"><option value="">Ninguna</option>${reus.map((r) => `<option value="${esc(r.id)}" ${t.reunionId === r.id ? 'selected' : ''}>${esc(r.titulo)} · ${fmtDate(r.inicio)}</option>`).join('')}</select></div></div>
+      <div class="field"><span class="lbl-t">Grupo</span>${grupoChips(grupoDe(t.lista)?.nombre || '', { name: 'tg' })}</div>
+      <div class="two"><div class="field" style="grid-column:1/-1"><label for="tr">Reunión</label><select class="input" id="tr"><option value="">Ninguna</option>${reus.map((r) => `<option value="${esc(r.id)}" ${t.reunionId === r.id ? 'selected' : ''}>${esc(r.titulo)} · ${fmtDate(r.inicio)}</option>`).join('')}</select></div></div>
       <div class="field"><label for="tn">Notas</label><textarea class="input" id="tn" style="min-height:80px">${esc(t.notas || '')}</textarea></div>
       ${t.notaId && get('notas', t.notaId) ? `<button type="button" class="btn sm" data-gonote>📝 Ver en la nota «${esc(get('notas', t.notaId).titulo || 'Sin título')}»</button>` : ''}`,
     foot: `${isNew ? '' : `<button class="btn danger" data-del aria-label="Eliminar">🗑</button><button class="btn" data-done>${t.hecha ? '↩ Pendiente' : '✓ Hecha'}</button>`}<button class="btn primary" data-save>Guardar</button>`,
     onMount(el, api) {
       $('[data-done]', el)?.addEventListener('click', () => { api.close(); toggleTask(get('tareas', t.id) || t, !t.hecha); });
       $('[data-gonote]', el)?.addEventListener('click', () => { api.close(); setTimeout(() => notaSheet(get('notas', t.notaId)), 50); });
+      let grupoSel = grupoDe(t.lista)?.nombre || '';
+      bindGrupoChips(el, 'tg', (g) => (grupoSel = g));
+      if (isNew && !grupoSel) $('#tt', el).addEventListener('blur', () => { const g = autoGrupo($('#tt', el).value); if (g && !grupoSel) { grupoSel = g; $$('[data-tg]', el).forEach((x) => x.setAttribute('aria-pressed', x.dataset.tg === g)); } });
       $('#td', el).onchange = () => { if (!$('#th', el).value) $('#th', el).value = '09:00'; };
       $('[data-save]', el).onclick = () => {
         const texto = $('#tt', el).value.trim(); if (!texto) return toast('Escribe la tarea');
         const vence = fromInputs($('#td', el).value, $('#th', el).value || '09:00');
-        const rec = { texto, vence: vence || DEL, aviso: +$('#ta', el).value, prioridad: $('#tp', el).value || DEL, lista: $('#tl', el).value.trim() || DEL, reunionId: $('#tr', el).value || DEL, notas: $('#tn', el).value.trim() || DEL };
+        const rec = { texto, vence: vence || DEL, aviso: +$('#ta', el).value, prioridad: $('#tp', el).value || DEL, lista: grupoSel || DEL, reunionId: $('#tr', el).value || DEL, notas: $('#tn', el).value.trim() || DEL };
         rec.remindAt = remindAtTarea({ ...t, ...rec, vence });
         if (isNew) add('tareas', { ...Object.fromEntries(Object.entries(rec).filter(([, v]) => v !== DEL)), hecha: false }); else update('tareas', t.id, rec);
         api.close(); toast('Tarea guardada');
@@ -506,7 +562,7 @@ export function notaSheet(n) {
           if (b.id && !t) return `<div class="nt-gone">Tarea eliminada <button type="button" data-unlink aria-label="Quitar de la nota">✕</button></div>`;
           const due = t?.vence ? `<span class="tag ${!t.hecha && t.vence < Date.now() ? 'bad' : 'info'}">📅 ${relDay(t.vence)}${t.vence % DAY ? ' ' + fmtTime(t.vence) : ''}</span>` : '';
           return `<input type="checkbox" class="tick" data-tk ${t?.hecha ? 'checked' : ''} aria-label="Marcar como hecha">
-            <span class="nt-col"><input class="nt-tin" value="${esc(t?.texto || b.draft || '')}" placeholder="Escribe la tarea… (ej: enviar acta mañana 3pm)" aria-label="Tarea" enterkeyhint="next">${due}</span>
+            <span class="nt-col"><input class="nt-tin" value="${esc(t?.texto || b.draft || '')}" placeholder="Escribe la tarea… (ej: enviar acta mañana 3pm #sedoc)" aria-label="Tarea" enterkeyhint="next">${t?.lista || due ? `<span class="nt-meta">${t?.lista ? gtag(t.lista, 'data-open') : ''}${due}</span>` : ''}</span>
             ${t ? '<button type="button" class="nt-more" data-open aria-label="Detalles de la tarea">⋯</button>' : ''}`;
         }
         if (b.k === 'r') {
@@ -670,13 +726,17 @@ export function notaSheet(n) {
       const taskTimers = new WeakMap();
       const commitTask = (b, value, final) => {
         const txt = value.trim(); if (!txt) return;
-        const p = final ? parseQuick(txt) : { texto: txt, vence: null };
+        const h = final ? hashGrupo(txt) : { texto: txt, grupo: '' };
+        const p = final ? parseQuick(h.texto) : { texto: txt, vence: null };
         const rec = { texto: p.texto || txt };
+        const cur = b.id && get('tareas', b.id);
+        const g = h.grupo || (!cur?.lista && final ? autoGrupo(p.texto, d.titulo, htmlToText(blocks.filter((x) => x.k === 'x').map((x) => x.text).join(' ')).slice(0, 400)) : '');
+        if (g) rec.lista = g;
         if (p.vence) { rec.vence = p.vence; rec.remindAt = remindAtTarea({ vence: p.vence, hecha: false }); }
         if (!b.id) {
           const nid = ensureId();
           const clean = Object.fromEntries(Object.entries(rec).filter(([, v]) => v !== DEL));
-          b.id = add('tareas', { ...clean, hecha: false, notaId: nid, lista: 'Notas' }); delete b.draft; dirty();
+          b.id = add('tareas', { ...clean, hecha: false, notaId: nid }); delete b.draft; dirty();
         } else update('tareas', b.id, rec);
         return p;
       };

@@ -1,7 +1,7 @@
 /* Service worker: funciona sin conexión (caché de la app) y recibe notificaciones push de Firebase. */
-const CACHE = 'mipanel-v9';
+const CACHE = 'mipanel-v10';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/app.js', 'js/ui.js', 'js/store.js', 'js/finanzas.js', 'js/agenda.js',
-  'js/notify.js', 'js/ajustes.js', 'js/importar.js', 'js/reportes.js', 'js/editar.js', 'js/demo.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
+  'js/notify.js', 'js/ajustes.js', 'js/importar.js', 'js/reportes.js', 'js/editar.js', 'js/grupos.js', 'js/demo.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => Promise.allSettled(SHELL.map((u) => c.add(u)))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

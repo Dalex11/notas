@@ -284,7 +284,7 @@ function notificar_() {
         link = CONFIG.APP_URL + '#/calendario';
       } else {
         if (f.hecha) { borrarCampo_(col, d.id, 'remindAt'); return; }
-        titulo = '✅ ' + f.texto;
+        titulo = '✅ ' + (f.lista ? f.lista + ' · ' : '') + f.texto;
         cuerpo = f.vence > ahora ? 'Vence ' + cuando_(f.vence, ahora) + ' (' + horaBonita_(f.vence) + ')' : 'Vence ahora';
         link = CONFIG.APP_URL + '#/tareas';
       }

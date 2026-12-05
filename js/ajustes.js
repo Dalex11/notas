@@ -4,6 +4,7 @@ import { esc, money, toast, openSheet, parseMonto, moneyInput, relTime, confirmS
 import { notifState, askNotifications, testPush, iosNeedsInstall, pushEnabledHere, isStandalone } from './notify.js';
 import { importSheet, exportar } from './importar.js';
 import { categoriasSheet } from './editar.js';
+import { gruposSheet, grupos } from './grupos.js';
 
 let installEvt = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
@@ -38,6 +39,10 @@ export async function viewAjustes(main) {
       <div class="field"><label for="rt">Avisar tareas</label><select class="input" id="rt">${[[0, 'A la hora'], [15, '15 min antes'], [60, '1 hora antes'], [180, '3 horas antes'], [1440, '1 día antes']].map(([v, l]) => `<option value="${v}" ${a.recTarea == v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     </div>
   </div>
+
+  <div class="section"><h2>Agenda</h2></div>
+  <div class="list"><button class="row" id="grps"><span class="avatar">📁</span><span class="grow"><span class="title">Grupos de tareas</span>
+    <span class="sub">${grupos().map((g) => `<i class="gdot" style="background:${g.color}"></i>${esc(g.nombre)}`).join(' &nbsp;')}</span></span></button></div>
 
   <div class="section"><h2>Finanzas</h2></div>
   <div class="list">
@@ -84,6 +89,7 @@ export async function viewAjustes(main) {
   };
   $('#meta', main).onclick = metaSheet;
   $('#cats', main).onclick = catsSheet;
+  $('#grps', main).onclick = () => gruposSheet();
   $('#imp', main).onclick = importSheet;
   $('#csv', main).onclick = () => exportar('csv');
   $('#json', main).onclick = () => exportar('json');
