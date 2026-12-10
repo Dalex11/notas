@@ -335,7 +335,7 @@ export function anualHTML(year) {
   const totA = anuales.reduce((s, x) => s + (+x.valor || 0), 0), pagadoA = pagA.reduce((s, x) => s + (+x.valorPagado || +x.valor || 0), 0);
   const fijos = store.data.fijos.filter((f) => f.activo !== false);
   const fijoRows = fijos.map((f) => {
-    const meses = Array.from({ length: lastM + 1 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`).filter((k) => !f.desde || k >= f.desde);
+    const meses = Array.from({ length: lastM + 1 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`).filter((k) => (!f.desde || k >= f.desde) && f.estados?.[k] !== 'omitido');
     const pag = meses.filter((k) => f.estados?.[k] === 'pagado').length;
     return { f, pag, tot: meses.length };
   });

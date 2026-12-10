@@ -20,8 +20,9 @@ export function remindAtReunion(r) {
   const at = r.inicio - (r.aviso ?? store.ajustes.recReunion ?? 15) * 6e4;
   return at > Date.now() ? at : DEL;
 }
-const respIcon = { ACCEPTED: '✅', DECLINED: '❌', TENTATIVE: '❔', 'NEEDS-ACTION': '⏳' };
-const respTxt = { ACCEPTED: 'Aceptó', DECLINED: 'Rechazó', TENTATIVE: 'Tal vez', 'NEEDS-ACTION': 'Sin responder' };
+const respIcon = { ACCEPTED: '✅', DECLINED: '❌', TENTATIVE: '❔', 'NEEDS-ACTION': '⏳', ORGANIZER: '👑' };
+const esExterna = (r) => r.fuente === 'gmail' || r.fuente === 'calendario';
+const respTxt = { ACCEPTED: 'Aceptó', DECLINED: 'Rechazó', TENTATIVE: 'Tal vez', 'NEEDS-ACTION': 'Sin responder', ORGANIZER: 'Tú la organizas' };
 const titleCaseName = (s) => (s && s === s.toUpperCase() ? s.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()) : s || '');
 
 /** Interpreta texto natural: "Pagar Tigo mañana 8am", "Reunión viernes 3:30pm", "Llamar 15/12" */
@@ -57,7 +58,7 @@ function meetRow(r, { showDay = false } = {}) {
   return `<button class="row meet ${r.estado === 'cancelada' ? 'cancel' : ''}" data-reu="${esc(r.id)}">
     <span class="time-col">${fmtTime(r.inicio)}<small>${r.fin ? fmtTime(r.fin) : ''}</small></span>
     <span class="grow"><span class="title">${esc(r.titulo)}</span>
-      <span class="sub">${r.estado === 'cancelada' ? '<span class="tag">Cancelada</span> ' : ''}${conf.length ? '<span class="tag bad">⚠ Cruce</span> ' : ''}${[showDay ? relDay(r.inicio) : '', r.meet ? '🎥 Meet' : '', esc(r.lugar || '')].filter(Boolean).join(' · ')}</span></span>
+      <span class="sub">${r.estado === 'cancelada' ? '<span class="tag">Cancelada</span> ' : ''}${conf.length ? '<span class="tag bad">⚠ Cruce</span> ' : ''}${[showDay ? relDay(r.inicio) : '', r.miEstado === 'ORGANIZER' ? '👑 Tú organizas' : '', r.meet ? '🎥 Meet' : '', esc(r.lugar || '')].filter(Boolean).join(' · ')}</span></span>
     ${r.meet && r.estado !== 'cancelada' && r.fin > Date.now() && r.inicio - Date.now() < 36e5 ? `<a class="btn sm primary" href="${esc(r.meet)}" target="_blank" rel="noopener" data-stop>Unirse</a>` : ''}</button>`;
 }
 function taskRow(t) {
@@ -135,6 +136,11 @@ export function viewHoy(main) {
     ...store.data.fijos.filter((f) => f.activo !== false).map((f) => ({ n: f.nombre, v: f.valor, e: fijoEstado(f) })),
     ...store.data.anuales.map((a) => ({ n: a.nombre, v: a.valor, e: anualEstado(a) }))
   ].filter((x) => x.e.st === 'vencido' || x.e.st === 'pronto');
+  store.data.deudas.filter((dd) => dd.vence && dd.tipo === 'debo' && dd.vence < startOfDay() + 4 * DAY).forEach((dd) => {
+    const sal = (+dd.monto || 0) - (dd.abonos || []).reduce((a, x) => a + (+x.monto || 0), 0); if (sal <= 0) return;
+    const days = Math.round((startOfDay(dd.vence) - startOfDay()) / DAY);
+    pagos.push({ n: `Deuda con ${dd.persona}`, v: sal, e: { st: days < 0 ? 'vencido' : 'pronto', label: days < 0 ? `venció hace ${-days} d` : days === 0 ? 'vence hoy' : `vence en ${days} d` } });
+  });
   const p = plan();
   const ns = notifState();
   const conf = next ? conflictos(next) : [];
@@ -177,7 +183,7 @@ export function viewCalendario(main) {
   const gridStart = new Date(first.getFullYear(), first.getMonth(), 1 - startDow).getTime();
   const days = Array.from({ length: 42 }, (_, i) => new Date(first.getFullYear(), first.getMonth(), 1 - startDow + i).getTime());
   const reus = activas(); const tareas = store.data.tareas.filter((t) => t.vence && !t.hecha);
-  const fijosDue = (d) => store.data.fijos.filter((f) => f.activo !== false && fijoEstado(f, startOfMonth(d)).due === d && fijoEstado(f, startOfMonth(d)).st !== 'pagado');
+  const fijosDue = (d) => store.data.fijos.filter((f) => f.activo !== false && fijoEstado(f, startOfMonth(d)).due === d && !['pagado', 'omitido'].includes(fijoEstado(f, startOfMonth(d)).st));
   const selR = store.data.reuniones.filter((r) => sameDay(r.inicio, cal.sel) && !r.oculta).sort((a, b) => a.inicio - b.inicio);
   const selT = store.data.tareas.filter((t) => t.vence && sameDay(t.vence, cal.sel));
   const selF = fijosDue(cal.sel);
@@ -238,7 +244,7 @@ export function reunionSheet(r) {
             ${r.lugar ? `<a class="btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.lugar)}" target="_blank" rel="noopener">📍 ${esc(r.lugar)}</a>` : ''}
           </div>
           ${r.organizador ? `<p class="small" style="margin:0 0 6px"><span class="muted">Organiza:</span> ${esc(titleCaseName(r.organizador))}</p>` : ''}
-          ${r.miEstado ? `<p class="small" style="margin:0 0 6px"><span class="muted">Tu respuesta:</span> ${respIcon[r.miEstado] || ''} ${respTxt[r.miEstado] || r.miEstado}</p>` : ''}
+          ${r.miEstado && r.miEstado !== 'ORGANIZER' ? `<p class="small" style="margin:0 0 6px"><span class="muted">Tu respuesta:</span> ${respIcon[r.miEstado] || ''} ${respTxt[r.miEstado] || r.miEstado}</p>` : ''}
           ${r.descripcion ? `<p style="white-space:pre-wrap;background:var(--surface-2);padding:12px;border-radius:12px;margin:10px 0">${esc(r.descripcion)}</p>` : ''}
           ${inv.length ? `<details class="more"><summary>👥 ${inv.length} invitados · ${inv.filter((i) => i.estado === 'ACCEPTED').length} aceptaron</summary>
             <ul style="list-style:none;padding:0;margin:0 0 8px">${inv.map((i) => `<li class="small" style="padding:4px 0">${respIcon[i.estado] || '•'} ${esc(titleCaseName(i.nombre || i.email))} <span class="faint">${respTxt[i.estado] || ''}</span></li>`).join('')}</ul></details>` : ''}
@@ -250,9 +256,9 @@ export function reunionSheet(r) {
           <div class="two"><div class="field"><label for="rAviso">Avisarme</label><select class="input" id="rAviso">
             ${[[-1, 'Sin aviso'], [5, '5 min antes'], [10, '10 min antes'], [15, '15 min antes'], [30, '30 min antes'], [60, '1 hora antes'], [1440, '1 día antes']]
               .map(([v, l]) => `<option value="${v}" ${(r.aviso ?? store.ajustes.recReunion) == v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-            <div class="field"><span class="lbl-t">Origen</span><span class="small muted" style="padding-top:12px">${r.fuente === 'gmail' ? '✉️ ' + esc(r.cuentaCorreo || 'Correo') : '✍️ Creada a mano'}</span></div></div>
+            <div class="field"><span class="lbl-t">Origen</span><span class="small muted" style="padding-top:12px">${r.fuente === 'gmail' ? '✉️ ' + esc(r.cuentaCorreo || 'Correo') : r.fuente === 'calendario' ? '📆 Google Calendar · ' + esc(r.cuentaCorreo || '') : '✍️ Creada a mano'}</span></div></div>
           <div class="btn-row">${r.notaId && get('notas', r.notaId) ? '<button class="btn sm" data-gonote>📝 Ver nota</button>' : ''}<button class="btn sm" data-edit>✏️ Editar</button><button class="btn sm danger" data-del>Eliminar</button></div>
-          ${r.editadoManual && r.fuente === 'gmail' ? '<p class="hint" style="margin:8px 0 0">✏️ La editaste tú: si el organizador cambia la invitación, se conservan tus cambios (solo se actualiza si la cancelan o quién asiste).</p>' : ''}`;
+          ${r.editadoManual && esExterna(r) ? '<p class="hint" style="margin:8px 0 0">✏️ La editaste tú: si el organizador cambia la invitación, se conservan tus cambios (solo se actualiza si la cancelan o quién asiste).</p>' : ''}`;
         bindRows(el); bindQuick(el); renderCl();
         const save = debounce((v) => { update('reuniones', r.id, { notas: v }); $('#rSaved', el) && ($('#rSaved', el).textContent = '✓ Guardado'); }, 600);
         $('#rNotas', el).oninput = (e) => { $('#rSaved', el).textContent = 'Guardando…'; save(e.target.value); };
@@ -261,7 +267,7 @@ export function reunionSheet(r) {
         $('[data-gonote]', el)?.addEventListener('click', () => { api.close(); setTimeout(() => notaSheet(get('notas', r.notaId)), 50); });
         $('[data-del]', el).onclick = () => {
           api.close();
-          if (r.fuente === 'gmail') { update('reuniones', r.id, { oculta: true, remindAt: DEL }); toast('Reunión eliminada', { action: 'Deshacer', onAction: () => update('reuniones', r.id, { oculta: DEL, remindAt: remindAtReunion(r) }) }); }
+          if (esExterna(r)) { update('reuniones', r.id, { oculta: true, remindAt: DEL }); toast('Reunión eliminada', { action: 'Deshacer', onAction: () => update('reuniones', r.id, { oculta: DEL, remindAt: remindAtReunion(r) }) }); }
           else { const { id, ...data } = r; remove('reuniones', id); toast('Reunión eliminada', { action: 'Deshacer', onAction: () => set('reuniones', id, data, false) }); }
         };
       };
@@ -290,12 +296,12 @@ export function reunionEdit(r, day, opts = {}) {
       <div class="field"><label for="m">Enlace de videollamada</label><input class="input" id="m" type="url" inputmode="url" placeholder="https://meet.google.com/…" value="${esc(r.meet || '')}"></div>
       <div class="field"><label for="ds">Descripción / agenda</label><textarea class="input" id="ds" style="min-height:90px">${esc(r.descripcion || '')}</textarea></div>
       ${isNew ? '' : `<label class="check"><input type="checkbox" class="switch" id="cx" ${r.estado === 'cancelada' ? 'checked' : ''}> Marcar como cancelada</label>`}
-      ${!isNew && r.fuente === 'gmail' ? '<p class="hint">Esta reunión vino de tu correo. Tus cambios se conservan aunque el organizador actualice la invitación.</p>' : ''}`,
+      ${!isNew && esExterna(r) ? '<p class="hint">Esta reunión vino de tu correo o tu Google Calendar. Tus cambios se conservan aunque el organizador actualice la invitación.</p>' : ''}`,
     foot: `<button class="btn" data-close>Cancelar</button><button class="btn primary" data-save>Guardar</button>`,
     onMount(el, api) {
       $('[data-save]', el).onclick = () => {
         const d = $('#d', el).value; const rec = { titulo: $('#t', el).value.trim(), inicio: fromInputs(d, $('#hi', el).value), fin: fromInputs(d, $('#hf', el).value), lugar: $('#l', el).value.trim(), meet: $('#m', el).value.trim(), descripcion: $('#ds', el).value.trim() };
-        if (!isNew) { rec.estado = $('#cx', el).checked ? 'cancelada' : 'confirmada'; if (r.fuente === 'gmail') rec.editadoManual = true; }
+        if (!isNew) { rec.estado = $('#cx', el).checked ? 'cancelada' : 'confirmada'; if (esExterna(r)) rec.editadoManual = true; }
         if (!rec.inicio) return toast('Elige la fecha');
         if (!rec.titulo) return toast('Escribe un título');
         if (rec.fin <= rec.inicio) rec.fin = rec.inicio + 36e5;
@@ -435,7 +441,14 @@ export function viewNotas(main) {
 //  - bloques de texto con formato (HTML limpio: títulos, negrilla, resaltado, listas, tablas)
 //  - líneas marcador ⟦t:ID⟧ (tarea) y ⟦r:ID⟧ (reunión), que viven en su colección con notaId.
 const EMB = /^⟦(t|r|m):([^⟧]+)⟧$/;
-const ALLOWED = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'MARK', 'H2', 'H3', 'P', 'DIV', 'BR', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
+const ALLOWED = new Set(['A', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'MARK', 'H2', 'H3', 'P', 'DIV', 'BR', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
+/** Solo enlaces web, correo o teléfono (nunca javascript:) */
+export function safeUrl(u) {
+  u = String(u || '').trim(); if (!u) return '';
+  if (/^www\./i.test(u)) u = 'https://' + u;
+  if (!/^(https?:|mailto:|tel:)/i.test(u) && /^[\w-]+(\.[\w-]+)+(\/|$)/.test(u)) u = 'https://' + u;
+  return /^(https?:\/\/[^\s]+|mailto:[^\s]+|tel:[+\d\s-]+)$/i.test(u) ? u : '';
+}
 const escH = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const plainToHtml = (t) => (t === '' ? '' : t.split('\n').map((l) => (l ? `<div>${escH(l)}</div>` : '<div><br></div>')).join(''));
 
@@ -455,7 +468,9 @@ export function sanitize(html) {
       else if (tag === 'H1') tag = 'H2'; else if (/^H[4-6]$/.test(tag)) tag = 'H3';
       if (tag !== el.tagName) { const n = document.createElement(tag); while (el.firstChild) n.appendChild(el.firstChild); el.replaceWith(n); el = n; }
       if (!ALLOWED.has(el.tagName)) { walk(el); el.replaceWith(...el.childNodes); continue; }
+      const href = el.tagName === 'A' ? safeUrl(el.getAttribute('href')) : '';
       for (const a of [...el.attributes]) el.removeAttribute(a.name);
+      if (el.tagName === 'A') { if (!href) { walk(el); el.replaceWith(...el.childNodes); continue; } el.setAttribute('href', href); el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer'); }
       walk(el);
     }
   };
@@ -502,6 +517,24 @@ export function notePreview(n) {
   }).filter((x) => x !== '').join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+function linkSheet({ texto = '', url = '' }) {
+  return new Promise((resolve) => {
+    let out = null;
+    openSheet({
+      title: url ? 'Editar enlace' : 'Agregar enlace',
+      body: `<div class="field"><label for="lkU">Dirección (URL)</label><input class="input" id="lkU" type="url" inputmode="url" placeholder="https://…" value="${esc(url)}" autofocus autocomplete="off"></div>
+        <div class="field"><label for="lkT">Texto que se muestra</label><input class="input" id="lkT" placeholder="Ej: Documento del proyecto" value="${esc(texto)}"></div>`,
+      foot: `<button class="btn" data-close>Cancelar</button><button class="btn primary" data-ok>Guardar enlace</button>`,
+      onMount(el, api) {
+        const ok = () => { const u = safeUrl($('#lkU', el).value); if (!u) { toast('Escribe una dirección válida (ej: https://drive.google.com/…)'); $('#lkU', el).focus(); return; } out = { url: u, texto: $('#lkT', el).value.trim() }; api.close(); };
+        $('[data-ok]', el).onclick = ok;
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); ok(); } });
+      },
+      onClose: () => resolve(out)
+    });
+  });
+}
+
 export function notaSheet(n) {
   let flush, deleted = false, off, offSel;
   let id = n?.id;
@@ -522,13 +555,17 @@ export function notaSheet(n) {
         <div class="btn-row"><button class="btn sm" data-pin>${d.fijada ? '📌 Fijada' : '📌 Fijar'}</button>${n ? '<button class="btn sm danger" data-del>Eliminar</button>' : ''}</div>
       </div><p class="hint" id="ns" style="margin:8px 0 0">${n ? 'Editado ' + relTime(n.editado || n.creado || Date.now()) : 'Se guarda automáticamente · atajos: "# " título, "## " subtítulo, "- " lista, "[] " tarea'}</p>`,
     foot: `<div class="ntools-wrap">
+      <div class="ntools" role="toolbar" aria-label="Enlace" id="lnkTools" hidden>
+        <span class="small tl lnk-url" id="lnkUrl"></span>
+        <button type="button" data-lnk="open">↗ Abrir</button><button type="button" data-lnk="edit">✏️ Editar</button><button type="button" data-lnk="del">✕ Quitar</button>
+      </div>
       <div class="ntools" role="toolbar" aria-label="Tabla" id="tblTools" hidden>
         <span class="faint small tl">Tabla:</span>
         <button type="button" data-tbl="row">+ Fila</button><button type="button" data-tbl="col">+ Columna</button>
         <button type="button" data-tbl="delrow">− Fila</button><button type="button" data-tbl="delcol">− Columna</button><button type="button" data-tbl="del">🗑 Tabla</button>
       </div>
       <div class="ntools" role="toolbar" aria-label="Formato e insertar">
-        ${fmtBtn('h2', 'Título', 'Título')}${fmtBtn('h3', 'Subtítulo', 'Subtítulo')}${fmtBtn('bold', '<b>B</b>', 'Negrilla (Ctrl+B)')}${fmtBtn('mark', '<mark>Resaltar</mark>', 'Resaltar')}${fmtBtn('ul', '• Lista', 'Lista')}${fmtBtn('table', '▦ Tabla', 'Insertar tabla')}
+        ${fmtBtn('h2', 'Título', 'Título')}${fmtBtn('h3', 'Subtítulo', 'Subtítulo')}${fmtBtn('bold', '<b>B</b>', 'Negrilla (Ctrl+B)')}${fmtBtn('mark', '<mark>Resaltar</mark>', 'Resaltar')}${fmtBtn('ul', '• Lista', 'Lista')}${fmtBtn('link', '🔗 Enlace', 'Enlace (Ctrl+K)')}${fmtBtn('table', '▦ Tabla', 'Insertar tabla')}
         <span class="sep" aria-hidden="true"></span>
         <button type="button" data-ins="t">☐ Tarea</button><button type="button" data-ins="r">📅 Reunión</button>
       </div></div>`,
@@ -637,6 +674,10 @@ export function notaSheet(n) {
         const st = { bold: r && document.queryCommandState('bold'), mark: !!(r && inTag('mark')), h2: !!(r && inTag('h2')), h3: !!(r && inTag('h3')), ul: !!(r && inTag('ul')) };
         $$('[data-fmt]', el).forEach((b) => b.setAttribute('aria-pressed', !!st[b.dataset.fmt]));
         $('#tblTools', el).hidden = !(r && inTag('td,th'));
+        const a = r && inTag('a');
+        $('#lnkTools', el).hidden = !a;
+        if (a) $('#lnkUrl', el).textContent = '🔗 ' + a.getAttribute('href').replace(/^https?:\/\/(www\.)?/, '').slice(0, 34);
+        $('[data-fmt="link"]', el).setAttribute('aria-pressed', !!a);
       };
       const changed = (ed) => { if (ed) { if (ed.querySelector('span')) normalizeMarks(ed); blocks[+ed.dataset.i].text = ed.innerHTML; } dirty(); updateTools(); follow(); };
 
@@ -663,12 +704,50 @@ export function notaSheet(n) {
         normalizeMarks(ed);
       };
       const tableHTML = (cols = 3, rows = 3) => `<table><tbody>${Array.from({ length: rows }, (_, r) => `<tr>${Array.from({ length: cols }, () => (r ? '<td><br></td>' : '<th><br></th>')).join('')}</tr>`).join('')}</tbody></table><div><br></div>`;
+      const linkFlow = async (ed) => {
+        const a = inTag('a'); const s0 = getSelection();
+        const selText = a ? a.textContent : s0.rangeCount ? s0.toString() : '';
+        const saved = last.range ? last.range.cloneRange() : null;
+        const res = await linkSheet({ texto: selText, url: a ? a.getAttribute('href') : '' });
+        if (!res) { restore(); return; }
+        ed.focus();
+        if (a) { a.href = res.url; if (res.texto && res.texto !== a.textContent) a.textContent = res.texto; }
+        else {
+          const sel = getSelection(); sel.removeAllRanges(); if (saved && ed.contains(saved.startContainer)) sel.addRange(saved); else { caretIn(ed, false); }
+          const html = `<a href="${esc(res.url)}" target="_blank" rel="noopener noreferrer">${escH(res.texto || selText || res.url)}</a>`;
+          if (!sel.isCollapsed) sel.deleteFromDocument();
+          document.execCommand('insertHTML', false, html + '\u200b');
+        }
+        changed(ed); toast('Enlace guardado');
+      };
+      const linkOp = (op) => {
+        const ed = restore(); const a = inTag('a'); if (!a) return;
+        if (op === 'open') window.open(a.href, '_blank', 'noopener');
+        if (op === 'edit') return linkFlow(ed);
+        if (op === 'del') { a.replaceWith(...a.childNodes); changed(ed); }
+      };
+      $$('[data-lnk]', el).forEach((b) => { b.addEventListener('mousedown', (e) => e.preventDefault()); b.onclick = () => linkOp(b.dataset.lnk); });
+      const autoLink = (blk) => { // convierte en enlace la dirección que acabas de escribir
+        const sel = getSelection(); if (!sel.rangeCount) return;
+        const r = sel.getRangeAt(0); const node = r.startContainer;
+        if (node.nodeType !== 3 || node.parentElement.closest('a')) return;
+        const before = node.textContent.slice(0, r.startOffset);
+        const m = before.match(/(?:^|[\s(])((?:https?:\/\/|www\.)[^\s<>"]+[^\s<>".,;:!?)])[\s\u00a0]$/);
+        if (!m) return;
+        const url = safeUrl(m[1]); if (!url) return;
+        const start = r.startOffset - 1 - m[1].length;
+        const rr = document.createRange(); rr.setStart(node, start); rr.setEnd(node, start + m[1].length);
+        const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        rr.surroundContents(a);
+        const after = a.nextSibling; if (after && after.nodeType === 3) { const nr = document.createRange(); nr.setStart(after, Math.min(1, after.length)); nr.collapse(true); sel.removeAllRanges(); sel.addRange(nr); }
+      };
       const fmt = (cmd) => {
         const ed = restore(); if (!ed) return;
         if (cmd === 'bold') document.execCommand('bold');
         else if (cmd === 'mark') toggleMark();
         else if (cmd === 'h2' || cmd === 'h3') document.execCommand('formatBlock', false, inTag(cmd) ? '<div>' : `<${cmd}>`);
         else if (cmd === 'ul') document.execCommand('insertUnorderedList');
+        else if (cmd === 'link') { linkFlow(ed); return; }
         else if (cmd === 'table') {
           const top = blockOf(ed);
           if (top && top.tagName === 'TABLE') { const r = document.createRange(); r.setStartAfter(top); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
@@ -746,6 +825,7 @@ export function notaSheet(n) {
         const blk = e.target.closest('[data-i]'); if (!blk) return; const b = blocks[+blk.dataset.i];
         if (blk.classList.contains('nt-rich')) {
           // Atajos al escribir al inicio de una línea: "# ", "## ", "- ", "[] "
+          if (e.inputType === 'insertText' && (e.data === ' ' || e.data === '\u00a0')) autoLink(blk);
           if (e.inputType === 'insertText' && e.data === ' ') {
             const top = blockOf(blk); const txt = (top ? top.textContent : blk.textContent).replace(/ /g, ' ');
             const m = txt.match(/^(##|#|-|\*|\[\]) $/);
@@ -770,7 +850,9 @@ export function notaSheet(n) {
         const blk = e.target.closest?.('.nt-rich'); if (!blk) return;
         e.preventDefault();
         const html = e.clipboardData.getData('text/html'), txt = e.clipboardData.getData('text/plain');
-        if (html) document.execCommand('insertHTML', false, sanitize(html));
+        const soloUrl = safeUrl(txt.trim()); const sel = getSelection();
+        if (soloUrl && /^\S+$/.test(txt.trim())) document.execCommand('insertHTML', false, `<a href="${esc(soloUrl)}" target="_blank" rel="noopener noreferrer">${escH(sel.isCollapsed ? txt.trim() : sel.toString())}</a>\u200b`);
+        else if (html) document.execCommand('insertHTML', false, sanitize(html));
         else if (/\t/.test(txt) && /\n/.test(txt.trim())) { // filas copiadas de Excel/Sheets → tabla
           const rows = txt.trim().split(/\r?\n/).map((r) => r.split('\t'));
           document.execCommand('insertHTML', false, `<table><tbody>${rows.map((r, ri) => `<tr>${r.map((c) => (ri ? `<td>${escH(c)}</td>` : `<th>${escH(c)}</th>`)).join('')}</tr>`).join('')}</tbody></table><div><br></div>`);
@@ -790,6 +872,7 @@ export function notaSheet(n) {
           }
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { setTimeout(() => changed(rich), 0); }
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') { e.preventDefault(); fmt('mark'); }
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); fmt('link'); }
           setTimeout(follow, 0);
           return;
         }
@@ -834,6 +917,9 @@ export function notaSheet(n) {
         e.target.closest('.nt-emb').classList.toggle('done', e.target.checked); summary();
       });
       ned.addEventListener('click', (e) => {
+        const lk = e.target.closest?.('.nt-rich a');
+        if (lk && (e.ctrlKey || e.metaKey)) { e.preventDefault(); window.open(lk.href, '_blank', 'noopener'); return; }
+        if (lk) e.preventDefault();
         const blk = e.target.closest('[data-i]');
         if (!blk) { if (e.target === ned) { const lt = $$('.nt-rich', ned).at(-1); if (lt) caretIn(lt, false); } return; }
         const i = +blk.dataset.i; const b = blocks[i];

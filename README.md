@@ -83,8 +83,11 @@ Firebase → **Configuración del proyecto → Cuentas de servicio → Generar n
 6. Elige `probarLectura` → Ejecutar. En el registro verás tus 5 correos de ejemplo bien leídos.
 7. Elige `instalar` → **Ejecutar**. Desde ahí corre solo cada minuto.
 
-### 4.3 Gmail de Univalle (invitaciones a reuniones)
-Repite 4.2 con `desarrollador4.oitel@correounivalle.edu.co` y `LEER_BANCO: false, LEER_REUNIONES: true, NOTIFICADOR: false`.
+### 4.3 Gmail de Univalle (invitaciones a reuniones + tu Google Calendar)
+Repite 4.2 con `desarrollador4.oitel@correounivalle.edu.co` y `LEER_BANCO: false, LEER_REUNIONES: true, LEER_CALENDARIO: true, NOTIFICADOR: false`.
+
+**Reuniones que tú creas en Google Calendar** (no llegan por correo): con `LEER_CALENDARIO: true` el script revisa tu calendario cada 3 minutos (`CALENDARIO: 'mias'` trae solo los eventos que tú creas; `'todas'` trae todo el calendario).
+Para que también traiga el **enlace de Meet**, en el editor del script toca **Servicios (+)** en la barra izquierda → **Google Calendar API** → **Agregar**. Luego ejecuta `probarCalendario` (pedirá permiso para ver tu calendario) y otra vez `instalar`.
 
 **Si Univalle bloquea Apps Script** (las cuentas institucionales a veces lo tienen restringido), o si prefieres no guardar la llave en una cuenta que administra la universidad, usa el **plan B**:
 en Gmail de Univalle → Configuración → **Reenvío** → reenvía a tu Gmail personal y crea un filtro `filename:ics` que reenvíe solo las invitaciones. Luego, en el script de tu cuenta personal, pon `LEER_REUNIONES: true`.
@@ -111,6 +114,9 @@ En la app, **Ajustes → Lectura de correos** muestra cada cuenta conectada y ha
 | Tomar notas con pendientes | Dentro de una nota, pon el cursor donde quieras y toca **☐ Tarea** o **📅 Reunión** en la barra de abajo. Queda dentro del texto en ese punto y también aparece en Tareas o en el calendario. Enter crea otra tarea debajo, Enter en una vacía vuelve al texto y Borrar en una vacía la elimina |
 | Editar categorías | **Ajustes → Categorías** (o *Ver todas → Editar / nueva* al registrar un gasto): toca el ícono para cambiarlo, el nombre para editarlo, ↑ para ordenar y 🗑 para borrar. Si renombras o borras, todo lo ya registrado se actualiza (o eliges a qué categoría pasa) |
 | Cambiar algo ya registrado | Toca cualquier movimiento, gasto fijo, anual o cuenta para editarlo. En Movimientos, **☑ Seleccionar** permite cambiar la categoría o la cuenta de varios a la vez, o borrarlos |
+| Gasto fijo que este mes no pagas | Fijos → tócalo → **No pagar este mes**: queda en gris, no sale vencido y no se descuenta de tu plan. *Volver a pendiente* lo deshace |
+| Poner un enlace en una nota | Selecciona el texto → **🔗 Enlace** (o Ctrl+K) y pega la dirección. Si escribes o pegas una dirección (www… o https://…) se vuelve enlace sola. Toca el enlace para **Abrir**, editarlo o quitarlo |
+| Anotar quién te debe o a quién le debes | Finanzas → **Deudas** → **+**. Opcional: relaciónala con un gasto/ingreso que ya registraste o créalo ahí mismo. Cuando te paguen (o pagues), **Me pagó / Pagué** registra abonos parciales o el total. Desde un movimiento también puedes tocar *"Le presté esta plata a alguien"* |
 | Preparar una reunión | Toca la reunión → agrega pendientes y notas. Si se cruza con otra, verás ⚠ Cruce |
 | Buscar cualquier cosa | Lupa (o tecla <kbd>/</kbd> en el PC) |
 | Deshacer | Cada borrado o tarea completada muestra **Deshacer** por 5 segundos |

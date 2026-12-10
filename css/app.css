@@ -451,3 +451,20 @@ body:has(.selbar) .fab { display: none; }
 .nt-meta .tag { margin: 0; }
 .nt-meta .gtag { cursor: pointer; }
 .qadd > svg { top: 24px; }
+
+/* Gasto fijo que no se paga este mes */
+.st-omitido { --c: var(--line); }
+.st-omitido .title, .st-omitido .amt { color: var(--text-3); }
+.st-omitido .amt { text-decoration: line-through; }
+.tag.off { background: var(--surface-2); color: var(--text-3); border: 1px dashed var(--line); }
+.months i.o { background: repeating-linear-gradient(45deg, var(--line) 0 2px, transparent 2px 4px); outline: 1px solid var(--line); }
+.nt-rich a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; cursor: text; }
+#lnkTools { padding: 6px; background: var(--info-bg); border-radius: 12px; align-items: center; }
+#lnkTools .lnk-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--info); font-weight: 600; }
+
+/* Deudas */
+.dav { font-weight: 800; font-size: 1.05rem; }
+.dav.meDeben { background: var(--ok-bg); color: var(--ok); }
+.dav.debo { background: var(--bad-bg); color: var(--bad); }
+.dbar { display: block; height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; margin-top: 6px; max-width: 220px; }
+.dbar i { display: block; height: 100%; background: var(--ok); border-radius: 99px; }

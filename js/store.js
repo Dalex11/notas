@@ -1,7 +1,7 @@
 // Capa de datos: Firestore (nube, tiempo real) o localStorage (modo demo) con la misma API.
 import { uid as newId, startOfMonth, addMonths } from './ui.js';
 
-export const COLS = ['movimientos', 'reuniones', 'tareas', 'notas', 'fijos', 'anuales'];
+export const COLS = ['movimientos', 'reuniones', 'tareas', 'notas', 'fijos', 'anuales', 'deudas'];
 export const DEL = Symbol('delete');
 
 export const DEFAULT_AJUSTES = {

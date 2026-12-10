@@ -6,6 +6,7 @@ import { viewHoy, viewCalendario, viewTareas, viewNotas, tareaSheet, notaSheet, 
 import { viewAjustes, applyTheme } from './ajustes.js';
 import { initNotify } from './notify.js';
 import { migrarGrupos } from './grupos.js';
+import { viewDeudas, deudaEdit, deudaSheet, saldo as saldoDeuda } from './deudas.js';
 
 const I = {
   hoy: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -15,6 +16,7 @@ const I = {
   resumen: '<path d="M21.2 15.9A10 10 0 1 1 8 2.8"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>',
   movs: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
   fijos: '<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  deudas: '<path d="M16 3h5v5"/><path d="M8 21H3v-5"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/><circle cx="12" cy="12" r="2.5"/>',
   cuentas: '<path d="M20 12V8H6a2 2 0 0 1 0-4h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14v-4"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/>'
 };
 const ROUTES = [
@@ -25,6 +27,7 @@ const ROUTES = [
   { path: 'fin', space: 'fin', label: 'Resumen', icon: I.resumen, view: viewResumen, fab: () => movSheet(null) },
   { path: 'fin/movimientos', space: 'fin', label: 'Movimientos', icon: I.movs, view: viewMovimientos, fab: () => movSheet(null), badge: () => store.data.movimientos.filter((m) => m.revisar).length },
   { path: 'fin/fijos', space: 'fin', label: 'Fijos', icon: I.fijos, view: viewFijos, fab: () => movSheet(null), badge: () => store.data.fijos.filter((f) => f.activo !== false && !f.estados?.[ym()] && new Date().getDate() > f.dia).length },
+  { path: 'fin/deudas', space: 'fin', label: 'Deudas', icon: I.deudas, view: viewDeudas, fab: () => deudaEdit(null), badge: () => store.data.deudas.filter((d) => d.vence && d.vence < Date.now() && saldoDeuda(d) > 0).length },
   { path: 'fin/cuentas', space: 'fin', label: 'Cuentas', icon: I.cuentas, view: viewCuentas, fab: () => movSheet(null) },
   { path: 'ajustes', space: null, label: 'Ajustes', view: viewAjustes }
 ];
@@ -118,13 +121,14 @@ function searchSheet() {
           ['Reuniones', store.data.reuniones.filter((r) => has(r.titulo, r.lugar, r.notas, r.descripcion)).slice(0, 5).map((r) => [`reu:${r.id}`, '📅', r.titulo, `${relDay(r.inicio)}, ${fmtTime(r.inicio)}`])],
           ['Tareas', store.data.tareas.filter((t) => has(t.texto, t.notas, t.lista)).slice(0, 6).map((t) => [`tar:${t.id}`, t.hecha ? '☑️' : '⬜', t.texto, t.vence ? relDay(t.vence) : ''])],
           ['Notas', store.data.notas.filter((n) => has(n.titulo, notePreview(n))).slice(0, 6).map((n) => [`not:${n.id}`, '📝', n.titulo || notePreview(n).slice(0, 40), ''])],
+          ['Deudas', store.data.deudas.filter((d) => has(d.persona, d.concepto, d.notas)).slice(0, 5).map((d) => [`deu:${d.id}`, '🤝', d.persona + (d.concepto ? ' · ' + d.concepto : ''), `${d.tipo === 'meDeben' ? 'Te debe' : 'Le debes'} ${money(saldoDeuda(d))}`])],
           ['Movimientos', store.data.movimientos.filter((m) => has(m.concepto, m.categoria, String(m.monto))).sort((a, b) => b.fecha - a.fecha).slice(0, 8).map((m) => [`mov:${m.id}`, m.tipo === 'ingreso' ? '🟢' : '🔴', m.concepto || m.categoria, `${money(m.monto)} · ${relDay(m.fecha)}`])]
         ].filter(([, v]) => v.length);
         box.innerHTML = R.length ? R.map(([k, v]) => `<p class="small muted" style="font-weight:700;margin:12px 2px 6px">${k}</p><div class="list">${v.map(([id, e, t, s]) => `<button class="row" data-go="${esc(id)}"><span class="avatar">${e}</span><span class="grow"><span class="title">${esc(t)}</span><span class="sub">${esc(s)}</span></span></button>`).join('')}</div>`).join('')
           : emptyState('🔍', 'Sin resultados', 'Prueba con otra palabra.');
         $$('[data-go]', box).forEach((b) => b.onclick = () => {
           const [k, id] = b.dataset.go.split(/:(.+)/); api.close();
-          setTimeout(() => ({ reu: () => reunionSheet(get('reuniones', id)), tar: () => tareaSheet(get('tareas', id)), not: () => notaSheet(get('notas', id)), mov: () => movSheet(get('movimientos', id)) })[k](), 50);
+          setTimeout(() => ({ reu: () => reunionSheet(get('reuniones', id)), tar: () => tareaSheet(get('tareas', id)), not: () => notaSheet(get('notas', id)), mov: () => movSheet(get('movimientos', id)), deu: () => deudaSheet(get('deudas', id)) })[k](), 50);
         });
       };
       $('#gq', el).oninput = run; run();

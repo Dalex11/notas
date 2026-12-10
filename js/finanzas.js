@@ -3,6 +3,7 @@ import { store, add, set, update, remove, saveAjustes, loadOlder, DEL, get } fro
 import { mensualHTML, anualHTML } from './reportes.js';
 import { categoriasSheet, pickEmoji, reemplazarCuenta, usosCuenta, cambiarCategoriaSheet, cambiarCuentaSheet } from './editar.js';
 import { batchUpdate } from './store.js';
+import { deudaDeMov, deudaEdit, deudaSheet, totales as totalesDeudas, saldo as saldoDeuda } from './deudas.js';
 import { esc, money, moneyHTML, moneyShort, parseMonto, openSheet, confirmSheet, toast, emptyState, moneyInput, startOfMonth, addMonths, ym, monthName,
   fmtDate, fmtTime, relDay, toDateInput, toTimeInput, fromInputs, startOfDay, DAY, $, $$ } from './ui.js';
 
@@ -34,6 +35,7 @@ export function statsMes(m) {
 export function fijoEstado(f, m = startOfMonth()) {
   const key = ym(m);
   if (f.estados?.[key] === 'pagado') return { st: 'pagado', label: 'Pagado', due: null };
+  if (f.estados?.[key] === 'omitido') return { st: 'omitido', label: 'No se paga este mes', due: null };
   const d = new Date(m); const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
   const due = new Date(d.getFullYear(), d.getMonth(), Math.min(f.dia || 1, last)).getTime();
   const days = Math.round((due - startOfDay()) / DAY);
@@ -51,7 +53,7 @@ export function anualEstado(a) {
 }
 export function plan(m = startOfMonth()) {
   const s = statsMes(m);
-  const fijos = ceil100(store.data.fijos.filter((f) => f.activo !== false).reduce((a, f) => a + (Number(f.valor) || 0), 0));
+  const fijos = ceil100(store.data.fijos.filter((f) => f.activo !== false && f.estados?.[ym(m)] !== 'omitido').reduce((a, f) => a + (Number(f.valor) || 0), 0));
   const provAnual = ceil100(store.data.anuales.reduce((a, x) => a + (Number(x.valor) || 0), 0) / 12);
   const ahorro = Number(store.ajustes.metaAhorro) || 0;
   const disponible = s.ing - fijos - provAnual - ahorro;
@@ -112,7 +114,7 @@ export function viewResumen(main) {
   const revisar = store.data.movimientos.filter((m) => m.revisar);
   const saldoTotal = store.ajustes.cuentas.reduce((a, c) => a + saldoCuenta(c), 0);
   const usedPct = p.disponible > 0 ? Math.min(100, (p.variable / p.disponible) * 100) : 100;
-  const pendFijos = store.data.fijos.filter((f) => f.activo !== false).map((f) => ({ f, e: fijoEstado(f, ui.month) })).filter((x) => x.e.st !== 'pagado')
+  const pendFijos = store.data.fijos.filter((f) => f.activo !== false).map((f) => ({ f, e: fijoEstado(f, ui.month) })).filter((x) => x.e.st !== 'pagado' && x.e.st !== 'omitido')
     .sort((a, b) => (a.e.due || 0) - (b.e.due || 0));
   const cats = Object.entries(p.porCat).sort((a, b) => b[1] - a[1]);
   const maxCat = cats[0]?.[1] || 1;
@@ -144,6 +146,7 @@ export function viewResumen(main) {
       <div class="hbar" style="grid-template-columns:1fr auto"><span>🐷 Meta de ahorro</span><span class="num">− ${money(p.ahorro)}</span></div>
       <div class="hbar" style="grid-template-columns:1fr auto;border-top:1px solid var(--line);margin-top:4px"><strong>Para gastar</strong><strong class="num">${money(p.disponible)}</strong></div>
       <a class="hbar" href="#/fin/cuentas" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit"><span class="muted">🏦 Saldo en tus cuentas</span><span class="num">${money(saldoTotal)} ›</span></a>
+      ${(() => { const t = totalesDeudas(); return t.n ? `<a class="hbar" href="#/fin/deudas" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit"><span class="muted">🤝 Deudas</span><span class="num small">${t.meDeben ? `<span class="pos">te deben ${money(t.meDeben)}</span>` : ''}${t.meDeben && t.debo ? ' · ' : ''}${t.debo ? `<span class="neg">debes ${money(t.debo)}</span>` : ''} ›</span></a>` : ''; })()}
     </section>
   </div>
 
@@ -240,7 +243,7 @@ export function movSheet(m, preset = {}, opts = {}) {
   const isNew = !m;
   const d = m ? { ...m } : { tipo: 'gasto', fecha: Date.now(), cuenta: store.ajustes.cuentas[0]?.nombre, categoria: '', concepto: '', monto: '', ...preset };
   const mesD = startOfMonth(d.fecha);
-  const fijosPend = store.data.fijos.filter((f) => f.activo !== false && (fijoEstado(f, mesD).st !== 'pagado' || f.id === d.fijoId));
+  const fijosPend = store.data.fijos.filter((f) => f.activo !== false && (!['pagado', 'omitido'].includes(fijoEstado(f, mesD).st) || f.id === d.fijoId));
   const anualesPend = store.data.anuales.filter((a) => a.estado !== 'pagado' || a.id === d.anualId);
   const conceptos = [...new Set(store.data.movimientos.map((x) => x.concepto).filter(Boolean))].slice(-300);
 
@@ -271,6 +274,8 @@ export function movSheet(m, preset = {}, opts = {}) {
           ${anualesPend.map((a) => `<option value="${esc(a.id)}" ${d.anualId === a.id ? 'selected' : ''}>${esc(a.nombre)} · ${money(a.valor)}</option>`).join('')}</select></div>` : ''}
       </div>
       ${m?.fuente === 'gmail' ? '<p class="hint">✉️ Registrado automáticamente desde una alerta de Bancolombia.</p>' : ''}
+      ${m ? (() => { const dd = deudaDeMov(m.id); return dd ? `<button type="button" class="btn sm" data-godeuda="${esc(dd.id)}">🤝 Deuda con ${esc(dd.persona)} · ${saldoDeuda(dd) > 0 ? 'pendiente ' + money(saldoDeuda(dd)) : 'saldada'}</button>`
+        : m.tipo === 'gasto' ? '<button type="button" class="btn sm" data-mkdeuda="meDeben">🤝 Le presté esta plata a alguien</button>' : m.tipo === 'ingreso' ? '<button type="button" class="btn sm" data-mkdeuda="debo">🤝 Esta plata me la prestaron</button>' : ''; })() : ''}
       ${m?.notaId && get('notas', m.notaId) ? `<button type="button" class="btn sm" data-gonote="${esc(m.notaId)}">📝 Ver en la nota «${esc(get('notas', m.notaId).titulo || 'Sin título')}»</button>` : ''}`,
     foot: `${isNew ? '' : '<button class="btn danger" data-del aria-label="Eliminar">Eliminar</button>'}<button class="btn primary" data-save>${isNew ? 'Guardar' : 'Guardar cambios'}</button>`,
     onMount(el, api) {
@@ -302,6 +307,8 @@ export function movSheet(m, preset = {}, opts = {}) {
       $$('[data-cuenta]', el).forEach((b) => b.onclick = () => { d.cuenta = b.dataset.cuenta; $$('[data-cuenta]', el).forEach((x) => x.setAttribute('aria-pressed', x === b)); });
       $$('[data-dest]', el).forEach((b) => b.onclick = () => { d.destino = b.dataset.dest; $$('[data-dest]', el).forEach((x) => x.setAttribute('aria-pressed', x === b)); });
       $('[data-del]', el)?.addEventListener('click', () => { api.close(); deleteMov(m); });
+      $('[data-godeuda]', el)?.addEventListener('click', (e) => { api.close(); setTimeout(() => deudaSheet(get('deudas', e.target.dataset.godeuda)), 50); });
+      $('[data-mkdeuda]', el)?.addEventListener('click', (e) => { api.close(); setTimeout(() => deudaEdit(null, { tipo: e.target.dataset.mkdeuda, monto: m.monto, concepto: m.concepto, fecha: m.fecha, movId: m.id }), 50); });
       $('[data-gonote]', el)?.addEventListener('click', (e) => { api.close(); setTimeout(() => import('./agenda.js').then((a) => a.notaSheet(get('notas', e.target.dataset.gonote))), 50); });
       $('[data-save]', el).onclick = () => {
         const monto = parseMonto(montoI.value);
@@ -382,7 +389,7 @@ function fijoRow(f, e, months = '') {
   return `<button class="row st-${e.st}" data-fijo="${esc(f.id)}"><span class="stbar"></span>
     <span class="avatar">${catEmoji(f.categoria)}</span>
     <span class="grow"><span class="title">${esc(f.nombre)}</span><span class="sub">${esc(f.cuenta || '')} · día ${f.dia}</span>${months}</span>
-    <span style="text-align:right"><span class="amt num">${money(f.valor)}</span><br><span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '' }[e.st]}">${e.label}</span></span></button>`;
+    <span style="text-align:right"><span class="amt num">${money(f.valor)}</span><br><span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '', omitido: 'off' }[e.st]}">${e.label}</span></span></button>`;
 }
 function bindFijoRows(root) { $$('[data-fijo]', root).forEach((b) => b.onclick = () => fijoSheet(get('fijos', b.dataset.fijo))); }
 
@@ -390,9 +397,9 @@ export function viewFijos(main) {
   const Y = new Date().getFullYear();
   const m = startOfMonth();
   const fijos = store.data.fijos.filter((f) => f.activo !== false).map((f) => ({ f, e: fijoEstado(f, ui.month) }));
-  const order = { vencido: 0, pronto: 1, pendiente: 2, pagado: 3 };
+  const order = { vencido: 0, pronto: 1, pendiente: 2, pagado: 3, omitido: 4 };
   fijos.sort((a, b) => order[a.e.st] - order[b.e.st] || a.f.dia - b.f.dia);
-  const totalM = fijos.reduce((a, x) => a + (+x.f.valor || 0), 0), pagadoM = fijos.filter((x) => x.e.st === 'pagado').reduce((a, x) => a + (+x.f.valor || 0), 0);
+  const totalM = fijos.filter((x) => x.e.st !== 'omitido').reduce((a, x) => a + (+x.f.valor || 0), 0), pagadoM = fijos.filter((x) => x.e.st === 'pagado').reduce((a, x) => a + (+x.f.valor || 0), 0);
   const anuales = store.data.anuales.map((a) => ({ a, e: anualEstado(a) })).sort((x, y) => order[x.e.st] - order[y.e.st] || x.a.vence - y.a.vence);
   const totalA = anuales.reduce((s, x) => s + (+x.a.valor || 0), 0), pagadoA = anuales.filter((x) => x.e.st === 'pagado').reduce((s, x) => s + (+x.a.valor || 0), 0);
   const tab = ui.tabFijos;
@@ -403,11 +410,11 @@ export function viewFijos(main) {
     <div class="page-head" style="margin:0 0 10px">${monthNav('mn')}</div>
     <div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between"><span class="muted">Pagado</span><strong class="num">${money(pagadoM)} de ${money(totalM)}</strong></div>
       <div class="bar"><i style="width:${totalM ? (pagadoM / totalM) * 100 : 0}%;background:var(--ok)"></i></div>
-      <p class="small muted" style="margin:8px 0 0">${fijos.filter((x) => x.e.st !== 'pagado').length} pendientes · 🟥 vencido · 🟧 vence en ≤ 5 días · 🟩 pagado</p></div>
+      <p class="small muted" style="margin:8px 0 0">${fijos.filter((x) => !['pagado', 'omitido'].includes(x.e.st)).length} pendientes${fijos.some((x) => x.e.st === 'omitido') ? ` · ${fijos.filter((x) => x.e.st === 'omitido').length} no se pagan este mes` : ''}<br>🟥 vencido · 🟧 vence en ≤ 5 días · 🟩 pagado · ⬜ no se paga</p></div>
     ${fijos.length ? `<div class="list">${fijos.map(({ f, e }) => fijoRow(f, e, `<span class="months" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => {
       const k = `${Y}-${String(i + 1).padStart(2, '0')}`; const mm = new Date(Y, i, 1).getTime();
-      return `<i class="${f.estados?.[k] === 'pagado' ? 'p' : mm < m && (!f.desde || k >= f.desde) ? 'v' : ''} ${mm === m ? 'c' : ''}"></i>`; }).join('')}</span>`)).join('')}</div>
-      <p class="small faint" style="margin:6px 2px 0">La barrita muestra enero → diciembre de ${Y}: verde pagado, rojo sin pagar.</p>`
+      return `<i class="${f.estados?.[k] === 'pagado' ? 'p' : f.estados?.[k] === 'omitido' ? 'o' : mm < m && (!f.desde || k >= f.desde) ? 'v' : ''} ${mm === m ? 'c' : ''}"></i>`; }).join('')}</span>`)).join('')}</div>
+      <p class="small faint" style="margin:6px 2px 0">La barrita muestra enero → diciembre de ${Y}: verde pagado, rojo sin pagar, gris no se pagó ese mes.</p>`
       : emptyState('📅', 'Sin gastos fijos', 'Agrega tus facturas recurrentes (arriendo, servicios, suscripciones) y te avisaremos antes de que venzan.')}
   ` : `
     <div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between"><span class="muted">Pagado en el año</span><strong class="num">${money(pagadoA)} de ${money(totalA)}</strong></div>
@@ -415,7 +422,7 @@ export function viewFijos(main) {
       <p class="small muted" style="margin:8px 0 0">Debes apartar <strong class="num">${money(ceil100(totalA / 12))}</strong> al mes para cubrirlos.</p></div>
     ${anuales.length ? `<div class="list">${anuales.map(({ a, e }) => `<button class="row st-${e.st}" data-anual="${esc(a.id)}"><span class="stbar"></span><span class="avatar">${catEmoji(a.categoria)}</span>
       <span class="grow"><span class="title">${esc(a.nombre)}</span><span class="sub">Vence ${fmtDate(a.vence, { day: 'numeric', month: 'short', year: 'numeric' })}${a.fechaPago ? ' · pagado ' + fmtDate(a.fechaPago) : ''}</span></span>
-      <span style="text-align:right"><span class="amt num">${money(a.valorPagado || a.valor)}</span><br><span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '' }[e.st]}">${e.label}</span></span></button>`).join('')}</div>`
+      <span style="text-align:right"><span class="amt num">${money(a.valorPagado || a.valor)}</span><br><span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '', omitido: 'off' }[e.st]}">${e.label}</span></span></button>`).join('')}</div>`
       : emptyState('📆', 'Sin gastos anuales', 'SOAT, impuestos, suscripciones anuales… agrégalos para no olvidarlos.')}
   `}
   <div style="margin-top:14px"><button class="btn block" id="addFijo">+ Agregar gasto ${tab === 'mensuales' ? 'mensual' : 'anual'}</button></div>`;
@@ -439,16 +446,24 @@ function fijoSheet(f) {
   openSheet({
     title: esc(f.nombre),
     body: `<div class="card flat" style="margin-bottom:12px"><div class="kpi"><div class="lbl">${monthName(ui.month)}</div><div class="val num">${moneyHTML(f.valor)}</div></div>
-      <span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '' }[e.st]}">${e.label}</span> <span class="small muted">· ${esc(f.categoria)} · ${esc(f.cuenta)} · día ${f.dia}</span></div>
-      ${e.st === 'pagado' ? '<p class="muted small">Ya está marcado como pagado este mes.</p>' : '<p class="muted small">Al pagarlo se registra el gasto y queda marcado en verde.</p>'}`,
-    foot: e.st === 'pagado'
-      ? `<button class="btn" data-edit>Editar</button><button class="btn" data-unpay>Marcar pendiente</button>`
-      : `<button class="btn" data-edit>Editar</button><button class="btn" data-mark title="Solo marcar, sin registrar gasto">Solo marcar</button><button class="btn primary" data-pay>Pagar</button>`,
+      <span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '', omitido: 'off' }[e.st]}">${e.label}</span> <span class="small muted">· ${esc(f.categoria)} · ${esc(f.cuenta)} · día ${f.dia}</span></div>
+      ${e.st === 'pagado' ? '<p class="muted small">Ya está marcado como pagado este mes.</p>'
+        : e.st === 'omitido' ? '<p class="muted small">Este mes no lo pagas: no cuenta como deuda ni se resta de lo que tienes para gastar.</p>'
+        : `<p class="muted small" style="margin-bottom:4px"><strong>Pagar</strong> registra el gasto y lo marca en verde.<br><strong>No pagar este mes</strong> lo deja en gris: no sale vencido ni se descuenta de tu plan.</p>
+           <button class="btn sm ghost" data-mark style="padding-left:0">✓ Ya lo pagué (marcar sin registrar el gasto)</button>`}`,
+    foot: e.st === 'pagado' || e.st === 'omitido'
+      ? `<button class="btn" data-edit>Editar</button><button class="btn" data-unpay>Volver a pendiente</button>${e.st === 'omitido' ? '<button class="btn primary" data-pay>Pagar</button>' : ''}`
+      : `<button class="btn" data-edit aria-label="Editar">✏️</button><button class="btn" data-skip>No pagar este mes</button><button class="btn primary" data-pay>Pagar</button>`,
     onMount(el, api) {
       $('[data-edit]', el).onclick = () => { api.close(); fijoEdit(f); };
       $('[data-pay]', el)?.addEventListener('click', () => { api.close(); movSheet(null, { tipo: 'gasto', monto: f.valor, concepto: 'Pago ' + f.nombre, categoria: f.categoria, cuenta: f.cuenta, fijoId: f.id, fecha: ui.month === startOfMonth() ? Date.now() : (e.due || ui.month) }); });
       $('[data-mark]', el)?.addEventListener('click', () => { update('fijos', f.id, { estados: { ...(f.estados || {}), [key]: 'pagado' } }); api.close(); toast(`${f.nombre} marcado como pagado`); });
       $('[data-unpay]', el)?.addEventListener('click', () => { const est = { ...(f.estados || {}) }; delete est[key]; update('fijos', f.id, { estados: est }); api.close(); toast('Marcado como pendiente'); });
+      $('[data-skip]', el)?.addEventListener('click', () => {
+        const prevEst = { ...(f.estados || {}) };
+        update('fijos', f.id, { estados: { ...prevEst, [key]: 'omitido' } }); api.close();
+        toast(`${f.nombre}: no se paga en ${monthName(ui.month).split(' de ')[0]}`, { action: 'Deshacer', onAction: () => update('fijos', f.id, { estados: prevEst }) });
+      });
     }
   });
 }
@@ -481,7 +496,7 @@ function anualSheet(a) {
   openSheet({
     title: esc(a.nombre),
     body: `<div class="card flat" style="margin-bottom:12px"><div class="kpi"><div class="lbl">Vence ${fmtDate(a.vence, { day: 'numeric', month: 'long', year: 'numeric' })}</div><div class="val num">${money(a.valorPagado || a.valor)}</div></div>
-      <span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '' }[e.st]}">${e.label}</span></div>
+      <span class="tag ${{ pagado: 'ok', vencido: 'bad', pronto: 'warn', pendiente: '', omitido: 'off' }[e.st]}">${e.label}</span></div>
       ${e.st === 'pagado' ? '<p class="small muted">¿Ya pasó el año? Renuévalo para que vuelva a quedar pendiente con la fecha del próximo año.</p>' : ''}`,
     foot: e.st === 'pagado' ? `<button class="btn" data-edit>Editar</button><button class="btn primary" data-renew>Renovar ${new Date(a.vence).getFullYear() + 1}</button>`
       : `<button class="btn" data-edit>Editar</button><button class="btn primary" data-pay>Pagar</button>`,

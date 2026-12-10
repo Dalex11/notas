@@ -4,6 +4,7 @@
  * Instálalo en CADA cuenta de Google que quieras leer (script.google.com → Nuevo proyecto).
  *  - En la cuenta donde llegan las alertas de Bancolombia:  LEER_BANCO: true
  *  - En la cuenta donde llegan las invitaciones a reuniones: LEER_REUNIONES: true
+ *    y LEER_CALENDARIO: true (trae también las reuniones que TÚ creas en Google Calendar, que no llegan por correo)
  *  - En UNA sola de ellas (la que quieras):                 NOTIFICADOR: true  (envía los avisos push)
  * Luego ejecuta la función  instalar()  una vez y acepta los permisos.
  * Corre solo cada minuto, aunque tengas el PC apagado. Funciona aunque borres los correos
@@ -16,6 +17,9 @@ const CONFIG = {
 
   LEER_BANCO: true,
   LEER_REUNIONES: false,
+  LEER_CALENDARIO: false,                  // Lee tu Google Calendar (reuniones que tú organizas)
+  CALENDARIO: 'mias',                      // 'mias' = solo eventos que tú creas · 'todas' = todo tu calendario
+  CALENDARIO_DIAS: 60,                     // Cuántos días hacia adelante revisar
   NOTIFICADOR: false,
 
   CUENTA_BANCO: 'Bancolombia',             // Nombre de la cuenta en la app donde se registran los movimientos
@@ -48,6 +52,7 @@ function ejecutar() {
   try {
     if (CONFIG.LEER_BANCO) { modulos.push('Banco'); leerBanco_(); }
     if (CONFIG.LEER_REUNIONES) { modulos.push('Reuniones'); leerReuniones_(); }
+    if (CONFIG.LEER_CALENDARIO) { modulos.push('Calendario'); leerCalendario_(); }
     if (CONFIG.NOTIFICADOR) { modulos.push('Avisos'); notificar_(); }
   } catch (e) {
     error = String(e && e.message || e).slice(0, 200);
@@ -173,7 +178,7 @@ function leerReuniones_() {
   r.listo();
 }
 
-function guardarReunion_(ev, method, miCorreo) {
+function guardarReunion_(ev, method, miCorreo, fuente) {
   if (!ev.uid || !ev.inicio) return;
   const docId = 'ics_' + ev.uid.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
   const cancelada = method === 'CANCEL' || ev.status === 'CANCELLED';
@@ -182,7 +187,7 @@ function guardarReunion_(ev, method, miCorreo) {
     titulo: ev.titulo || '(Sin título)', inicio: ev.inicio, fin: ev.fin || ev.inicio + 3600000,
     lugar: ev.lugar || '', meet: ev.meet || '', descripcion: ev.descripcion || '',
     organizador: ev.organizador || '', invitados: ev.invitados.map(function (i) { return { nombre: i.nombre || i.email, email: i.email, estado: i.estado }; }),
-    estado: cancelada ? 'cancelada' : 'confirmada', fuente: 'gmail', cuentaCorreo: miCorreo, miEstado: yo ? yo.estado : '', secuencia: ev.secuencia || 0,
+    estado: cancelada ? 'cancelada' : 'confirmada', fuente: fuente || 'gmail', cuentaCorreo: miCorreo, miEstado: ev.soyOrganizador ? 'ORGANIZER' : (yo ? yo.estado : ''), secuencia: ev.secuencia || 0,
     actualizado: Date.now()
   };
   const at = ev.inicio - CONFIG.RECORDATORIO_REUNION_MIN * 60000;
@@ -196,6 +201,71 @@ function guardarReunion_(ev, method, miCorreo) {
   // Solo actualiza los campos del correo: tus notas y pendientes de la reunión se conservan.
   actualizarDoc_('reuniones', docId, datos, finales);
 }
+
+// ======================================================================
+// 2b) Google Calendar → reuniones que tú organizas (no llegan por correo)
+// ======================================================================
+function leerCalendario_() {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('calRev')) return;            // revisa el calendario cada 3 minutos
+  cache.put('calRev', '1', 170);
+  const miCorreo = (Session.getActiveUser().getEmail() || '').toLowerCase();
+  const desde = new Date(Date.now() - 864e5), hasta = new Date(Date.now() + CONFIG.CALENDARIO_DIAS * 864e5);
+  const props = PropertiesService.getScriptProperties();
+  let eventos = [];
+  if (typeof Calendar !== 'undefined' && Calendar.Events) { // servicio avanzado (trae el enlace de Meet)
+    let token;
+    do {
+      const r = Calendar.Events.list('primary', { timeMin: desde.toISOString(), timeMax: hasta.toISOString(), singleEvents: true, showDeleted: true, maxResults: 250, pageToken: token });
+      (r.items || []).forEach(function (e) { const ev = eventoApi_(e); if (ev) eventos.push(ev); });
+      token = r.nextPageToken;
+    } while (token);
+  } else {
+    CalendarApp.getDefaultCalendar().getEvents(desde, hasta).forEach(function (e) { const ev = eventoCalApp_(e); if (ev) eventos.push(ev); });
+  }
+  let n = 0;
+  eventos.forEach(function (ev) {
+    if (CONFIG.CALENDARIO === 'mias' && !ev.soyOrganizador) return;
+    const k = 'c_' + ev.uid.replace(/[^A-Za-z0-9_]/g, '').slice(-90);
+    if (props.getProperty(k) === ev.version) return; // sin cambios desde la última vez
+    guardarReunion_(ev, ev.status === 'CANCELLED' ? 'CANCEL' : 'REQUEST', miCorreo, 'calendario');
+    props.setProperty(k, ev.version); n++;
+  });
+  return n;
+}
+const ESTADOS_API_ = { accepted: 'ACCEPTED', declined: 'DECLINED', tentative: 'TENTATIVE', needsAction: 'NEEDS-ACTION' };
+function eventoApi_(e) {
+  if (!e.start || !e.start.dateTime) return null; // ignora eventos de todo el día y borrados sin fecha
+  const inicio = Date.parse(e.start.dateTime), fin = e.end && e.end.dateTime ? Date.parse(e.end.dateTime) : inicio + 3600000;
+  let meet = e.hangoutLink || '';
+  if (!meet && e.conferenceData && e.conferenceData.entryPoints) { const v = e.conferenceData.entryPoints.filter(function (p) { return p.entryPointType === 'video'; })[0]; if (v) meet = v.uri; }
+  const desc = limpiarHtml_(e.description || '');
+  if (!meet) { const m = (desc + ' ' + (e.location || '')).match(/https:\/\/(?:meet\.google\.com|[\w.]*zoom\.us|teams\.microsoft\.com)\/[^\s<>"]+/); if (m) meet = m[0]; }
+  const soy = !!((e.organizer && e.organizer.self) || (e.creator && e.creator.self && !e.organizer));
+  return {
+    uid: e.recurringEventId ? e.iCalUID + '_' + inicio : (e.iCalUID || e.id), titulo: e.summary || '(Sin título)', inicio: inicio, fin: fin,
+    lugar: (e.location || '').replace(/https?:\/\/\S+/g, '').replace(/[;,\s]+$/, '').trim(), meet: meet, descripcion: desc.slice(0, 2000),
+    organizador: soy ? 'Tú' : (e.organizer && (e.organizer.displayName || e.organizer.email)) || '',
+    invitados: (e.attendees || []).filter(function (a) { return !a.resource; }).map(function (a) { return { nombre: a.displayName || a.email, email: a.email, estado: ESTADOS_API_[a.responseStatus] || 'NEEDS-ACTION' }; }),
+    status: e.status === 'cancelled' ? 'CANCELLED' : 'CONFIRMED', soyOrganizador: soy, version: String(e.updated) + e.status
+  };
+}
+const ESTADOS_APP_ = { YES: 'ACCEPTED', NO: 'DECLINED', MAYBE: 'TENTATIVE', INVITED: 'NEEDS-ACTION', OWNER: 'ACCEPTED' };
+function eventoCalApp_(e) {
+  if (e.isAllDayEvent()) return null;
+  const inicio = e.getStartTime().getTime();
+  const desc = limpiarHtml_(e.getDescription() || '');
+  const m = (desc + ' ' + e.getLocation()).match(/https:\/\/(?:meet\.google\.com|[\w.]*zoom\.us|teams\.microsoft\.com)\/[^\s<>"]+/);
+  const soy = e.isOwnedByMe();
+  return {
+    uid: e.isRecurringEvent() ? e.getId() + '_' + inicio : e.getId(), titulo: e.getTitle() || '(Sin título)', inicio: inicio, fin: e.getEndTime().getTime(),
+    lugar: (e.getLocation() || '').replace(/https?:\/\/\S+/g, '').trim(), meet: m ? m[0] : '', descripcion: desc.slice(0, 2000),
+    organizador: soy ? 'Tú' : (e.getCreators()[0] || ''),
+    invitados: e.getGuestList(false).map(function (g) { return { nombre: g.getName() || g.getEmail(), email: g.getEmail(), estado: ESTADOS_APP_[String(g.getGuestStatus())] || 'NEEDS-ACTION' }; }),
+    status: 'CONFIRMED', soyOrganizador: soy, version: String(e.getLastUpdated().getTime())
+  };
+}
+function limpiarHtml_(h) { return String(h).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(); }
 
 /** Lee un archivo .ics (iCalendar) y devuelve { method, eventos: [...] } */
 function parseIcs(txt) {
@@ -301,7 +371,15 @@ function notificar_() {
     props.setProperty('fijosDia', hoy);
     const ym = hoy.slice(0, 7), dia = +hoy.slice(8, 10);
     const pend = listarDocs_('fijos').map(function (d) { return d.fields; }).filter(function (f) {
-      return f.activo !== false && !(f.estados && f.estados[ym] === 'pagado') && f.dia >= dia && f.dia <= dia + 2;
+      return f.activo !== false && !(f.estados && f.estados[ym]) && f.dia >= dia && f.dia <= dia + 2; // ni pagados ni 'no se paga'
+    });
+    // Deudas que vencen hoy o en los próximos 2 días
+    const hoyMs = Date.parse(hoy + 'T00:00:00-05:00');
+    listarDocs_('deudas').map(function (d) { return d.fields; }).forEach(function (d) {
+      const saldo = (d.monto || 0) - (d.abonos || []).reduce(function (a, x) { return a + (x.monto || 0); }, 0);
+      if (d.vence && saldo > 0 && d.vence >= hoyMs && d.vence < hoyMs + 3 * 864e5)
+        enviarATodos_(tokens, d.tipo === 'debo' ? '💸 Le debes a ' + d.persona : '🤝 ' + d.persona + ' te debe',
+          '$' + saldo.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (d.concepto ? ' · ' + d.concepto : '') + ' · vence ' + Utilities.formatDate(new Date(d.vence), CONFIG.ZONA, 'EEE d MMM'), CONFIG.APP_URL + '#/fin/deudas', 'deuda-' + hoy);
     });
     if (pend.length) {
       const total = pend.reduce(function (a, f) { return a + (f.valor || 0); }, 0);
@@ -450,6 +528,11 @@ function probarLectura() {
   ];
   ejemplos.forEach(function (e) { const r = parseBancolombia(e, Date.now()); Logger.log(JSON.stringify(r) + '  →  ' + new Date(r.fecha)); });
 }
+function probarCalendario() {
+  CacheService.getScriptCache().remove('calRev');
+  const n = leerCalendario_();
+  Logger.log('✅ Calendario leído ' + (typeof Calendar !== 'undefined' ? '(con enlaces de Meet)' : '(sin el servicio avanzado: el enlace de Meet solo sale si está en la descripción)') + '. Reuniones nuevas o actualizadas: ' + n);
+}
 function probarConexion() {
   tokenServicio_();
   Logger.log('✅ Cuenta de servicio OK. Dispositivos con push: ' + listarDocs_('dispositivos').length);
@@ -457,4 +540,4 @@ function probarConexion() {
 }
 
 // Para pruebas fuera de Apps Script (Node)
-if (typeof module !== 'undefined') module.exports = { parseBancolombia: parseBancolombia, parseIcs: parseIcs, parseMonto: parseMonto, CONFIG: CONFIG };
+if (typeof module !== 'undefined') module.exports = { parseBancolombia: parseBancolombia, parseIcs: parseIcs, parseMonto: parseMonto, eventoApi_: eventoApi_, CONFIG: CONFIG };

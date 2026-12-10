@@ -59,6 +59,7 @@ export function seed(store, write) {
     { id: 'demo-sedoc', titulo: 'Seguimiento SEDOC V2', inicio: day(1, 10), fin: day(1, 12), lugar: 'Registro Académico Univalle', meet: 'https://meet.google.com/fqt-tyeg-mux',
       organizador: 'Gestión de Proyectos Área de Registro Académico', invitados: guests, descripcion: 'Nos vemos este jueves en la sala de reuniones de registro académico para que revisemos el estado de Sedoc y los pendientes del proyecto.', fuente: 'gmail', estado: 'confirmada', miEstado: 'NEEDS-ACTION', cuentaCorreo: 'desarrollador4.oitel@correounivalle.edu.co' },
     { id: 'demo-sira', titulo: '[SIRA] Empalme sistemas Deiby', inicio: day(1, 9), fin: day(1, 12), lugar: 'Oficina OITEL', fuente: 'gmail', estado: 'confirmada', invitados: [] },
+    { id: 'demo-cal', titulo: 'Revisión módulo de admisiones', inicio: day(2, 15), fin: day(2, 16), lugar: 'Sala OITEL', meet: 'https://meet.google.com/abc-defg-hij', organizador: 'Tú', miEstado: 'ORGANIZER', fuente: 'calendario', cuentaCorreo: 'desarrollador4.oitel@correounivalle.edu.co', estado: 'confirmada', invitados: [{ nombre: 'Cristian Morales', estado: 'ACCEPTED' }, { nombre: 'Ludmila Medina', estado: 'NEEDS-ACTION' }] },
     { id: 'demo-daily', titulo: 'Daily equipo desarrollo', inicio: day(0, Math.min(23, now.getHours() + 1), 0), fin: day(0, Math.min(23, now.getHours() + 1), 15), meet: 'https://meet.google.com/abc-defg-hij', fuente: 'manual', estado: 'confirmada', invitados: [] }
   ];
   store.data.tareas = [
@@ -74,6 +75,10 @@ export function seed(store, write) {
     { id: 'n1', titulo: 'Moto', contenido: 'Cambio de aceite: $35.600\nLa moto recorre 230 km con tanque lleno aprox.', color: 'amarillo', fijada: true, editado: Date.now() - 864e5 },
     { id: 'n2', titulo: 'Ideas SEDOC V2', contenido: '- Flujo de aprobación de documentos\n- Notificaciones por correo\n- Revisar permisos por rol\nPendientes:\n⟦t:t1⟧\n⟦t:t7⟧\nLo revisamos en:\n⟦r:demo-sedoc⟧\n', color: 'azul', editado: Date.now() - 2 * 864e5 }
   ];
-  ['fijos', 'anuales', 'movimientos', 'reuniones', 'tareas', 'notas'].forEach(write);
+  store.data.deudas = [
+    { id: 'd1', tipo: 'meDeben', persona: 'Cristian', concepto: 'Almuerzo y taxi', monto: 85000, fecha: day(-6, 13), vence: day(3, 9), abonos: [{ id: 'a1', fecha: day(-2, 10), monto: 30000 }] },
+    { id: 'd2', tipo: 'debo', persona: 'Mamá', concepto: 'Préstamo para el SOAT', monto: 400000, fecha: day(-20, 12), abonos: [] }
+  ];
+  ['fijos', 'anuales', 'movimientos', 'reuniones', 'tareas', 'notas', 'deudas'].forEach(write);
   localStorage.setItem('mipanel:ajustes', JSON.stringify(store.ajustes));
 }
