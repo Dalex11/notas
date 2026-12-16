@@ -109,7 +109,7 @@ function drawPace(box, { days, real, ideal, today, limite }) {
   const W = box.clientWidth || 340, Hh = 220, L = 46, R = 14, T = 14, B = 26, H = Hh - T - B;
   box.replaceChildren();
   const svg = el('svg', { width: W, height: Hh, viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': `Gasto acumulado del mes: ${money(real.at(-1) || 0)}` }, box);
-  const max = niceMax(Math.max(limite || 0, ...real.filter((v) => v != null), 1) * 1.05);
+  const max = niceMax(Math.max(limite || 0, ...real.filter((v) => v != null), ...(ideal || []), 1) * 1.05);
   axisY(svg, { L, R, T, H, W, max });
   const x = (i) => L + (i / Math.max(1, days - 1)) * (W - L - R), y = (v) => T + H - (v / max) * H;
   const g = el('g', { class: 'ax' }, svg);
@@ -118,6 +118,8 @@ function drawPace(box, { days, real, ideal, today, limite }) {
   if (limite > 0) {
     el('line', { x1: L, x2: W - R, y1: y(limite), y2: y(limite), class: 'limit' }, svg);
     const lt = el('text', { x: W - R, y: y(limite) - 6, 'text-anchor': 'end', class: 'lbl-sm' }, svg); lt.textContent = 'Disponible ' + money(limite);
+  }
+  if (ideal) {
     el('path', { d: ideal.map((v, i) => `${i ? 'L' : 'M'}${x(i)},${y(v)}`).join(''), fill: 'none', stroke: cIdeal, 'stroke-width': 2, 'stroke-dasharray': '5 5', 'stroke-linecap': 'round' }, svg);
   }
   const pts = real.map((v, i) => (v == null ? null : [x(i), y(v)])).filter(Boolean);
@@ -138,7 +140,7 @@ function drawPace(box, { days, real, ideal, today, limite }) {
     const r = svg.getBoundingClientRect();
     tip(ev?.clientX ?? r.left + x(i), r.top + T, `Día ${i + 1}`, [
       ...(real[i] != null ? [[cReal, 'gastado acumulado', money(real[i])]] : [[null, '', 'Día aún no llega']]),
-      ...(limite > 0 ? [[cIdeal, 'ritmo ideal', money(ideal[i]), true]] : [])
+      ...(ideal ? [[cIdeal, 'tu mes típico', money(ideal[i]), true]] : [])
     ]);
   };
   const idx = (ev) => Math.round(((ev.clientX - svg.getBoundingClientRect().left - L) / (W - L - R)) * (days - 1));
@@ -235,15 +237,17 @@ export function mensualHTML(m, p) {
   const elapsed = isNow ? new Date().getDate() : days;
   const daily = cur.variable / elapsed;
   const proy = isNow ? daily * days : cur.variable;
+  // "Tu mes típico": gasto del día a día acumulado, promedio de los últimos 3 meses completos
+  const prevs = [1, 2, 3].map((k) => addMonths(m, -k)).map((mm) => { const ff = addMonths(mm, 1); const gs = store.data.movimientos.filter((x) => isVariable(x) && x.fecha >= mm && x.fecha < ff); return gs.length ? gs : null; }).filter(Boolean);
+  const ideal = prevs.length ? Array.from({ length: days }, (_, i) => prevs.reduce((a, gs) => a + gs.filter((x) => new Date(x.fecha).getDate() <= i + 1).reduce((b, x) => b + x.monto, 0), 0) / prevs.length) : null;
 
   // Insights
   const tips = [];
   const total = cur.gas || 1;
   const cats = Object.entries(cur.porCat).sort((a, b) => b[1] - a[1]);
-  if (isNow && p.disponible > 0) {
-    const sobra = p.disponible - proy;
-    tips.push(sobra >= 0 ? `Vas gastando <strong>${money(daily)}</strong> al día en gastos variables. A este ritmo cerrarás el mes con <strong class="pos">${money(sobra)}</strong> de sobra.`
-      : `Vas gastando <strong>${money(daily)}</strong> al día. A este ritmo te pasarás por <strong class="neg">${money(-sobra)}</strong>: para no pasarte, gasta máximo <strong>${money(Math.max(0, (p.disponible - cur.variable) / Math.max(1, days - elapsed)))}</strong> al día lo que queda del mes.`);
+  if (isNow && ideal && elapsed >= 3) {
+    const tip = ideal[elapsed - 1] || 0; const dif = cur.variable - tip;
+    tips.push(`Vas gastando <strong>${money(daily)}</strong> al día en el día a día: ${Math.abs(dif) < tip * 0.05 ? 'igual que en un mes normal' : dif < 0 ? `<strong class="pos">${money(-dif)} menos</strong> que en un mes normal a esta altura` : `<strong>${money(dif)} más</strong> que en un mes normal a esta altura`}.`);
   }
   if (cats[0]) {
     const [c, v] = cats[0]; const pv = prev.porCat[c] || 0;
@@ -266,7 +270,6 @@ export function mensualHTML(m, p) {
   const real = Array.from({ length: days }, () => null); let acc = 0;
   const vd = {}; cur.gasList.filter(isVariable).forEach((g) => { const d = new Date(g.fecha).getDate() - 1; vd[d] = (vd[d] || 0) + g.monto; });
   for (let i = 0; i < elapsed; i++) { acc += vd[i] || 0; real[i] = acc; }
-  const ideal = Array.from({ length: days }, (_, i) => (Math.max(0, p.disponible) * (i + 1)) / days);
 
   // ingresos por fuente
   const fuentes = Object.entries(cur.porFuente).sort((a, b) => b[1] - a[1]);
@@ -280,18 +283,18 @@ export function mensualHTML(m, p) {
   const html = `
   <div class="section"><h2>Resumen detallado de ${esc(monthName(m).split(' de ')[0].toLowerCase())}</h2></div>
   <div class="grid kpis">
-    ${kpi('Ingresos', money(cur.ing), delta(cur.ing, prev.ing, { label: cmpLabel }), 'pos')}
-    ${kpi('Gastos', money(cur.gas), delta(cur.gas, prev.gas, { invert: true, label: cmpLabel }))}
-    ${kpi('Balance', money(cur.ing - cur.gas), cur.ing ? `<span class="muted">${(((cur.ing - cur.gas) / cur.ing) * 100).toFixed(0)}% de tus ingresos</span>` : '', cur.ing - cur.gas >= 0 ? 'pos' : 'neg')}
+    ${kpi('Entró', money(cur.ing), delta(cur.ing, prev.ing, { label: cmpLabel }), 'pos')}
+    ${kpi('Salió', money(cur.gas), delta(cur.gas, prev.gas, { invert: true, label: cmpLabel }))}
+    ${kpi(isNow ? 'Diferencia (va en)' : 'Diferencia', (cur.ing - cur.gas >= 0 ? '' : '−') + money(Math.abs(cur.ing - cur.gas)), cur.ing && !isNow ? `<span class="muted">${(((cur.ing - cur.gas) / cur.ing) * 100).toFixed(0)}% de lo que entró</span>` : '<span class="muted">el mes aún no termina</span>', isNow ? '' : cur.ing - cur.gas >= 0 ? 'pos' : 'neg')}
     ${kpi('Gasto diario promedio', money(daily), `<span class="muted">variables · ${cur.nGas} gastos en total</span>`)}
   </div>
   ${insights(tips)}
   <div class="grid cols-2" style="margin-top:12px">
     <section class="card"><div class="viz-head"><h3>Ritmo de gasto del mes</h3>
-        <span class="legend"><span><i class="lk" style="border-color:var(--s-gas)"></i>Gastado (variables)</span>${p.disponible > 0 ? '<span><i class="lk dash"></i>Ritmo ideal</span>' : ''}</span></div>
-      <p class="small muted" style="margin:2px 0 6px">Si la línea naranja va por debajo de la punteada, vas bien.</p>
+        <span class="legend"><span><i class="lk" style="border-color:var(--s-gas)"></i>Gastado (día a día)</span>${ideal ? '<span><i class="lk dash"></i>Tu mes típico</span>' : ''}</span></div>
+      <p class="small muted" style="margin:2px 0 6px">${ideal ? 'Si la línea naranja va por debajo de la punteada, estás gastando menos que de costumbre.' : 'Cuando tengas un mes completo de historia verás aquí tu mes típico para comparar.'}</p>
       <div class="viz" id="vzPace"></div>
-      ${tableView(['Día', 'Gastado acumulado', 'Ritmo ideal'], real.map((v, i) => [i + 1, v == null ? '—' : money(v), money(ideal[i])]).filter((_, i) => i < elapsed))}
+      ${tableView(['Día', 'Gastado acumulado', 'Mes típico'], real.map((v, i) => [i + 1, v == null ? '—' : money(v), ideal ? money(ideal[i]) : '—']).filter((_, i) => i < elapsed))}
     </section>
     <section class="card"><div class="viz-head"><h3>¿En qué se fue la plata?</h3></div>
       <div class="stack" role="img" aria-label="Composición del gasto">${comp.map(([n, v], i) => `<i tabindex="0" style="flex:${v};background:var(--c${i + 1})" data-tip="${esc(n)}|${money(v)} · ${((v / total) * 100).toFixed(0)}%"></i>`).join('')}</div>
@@ -311,7 +314,7 @@ export function mensualHTML(m, p) {
       ${cuentas.length ? `<table class="mini"><thead><tr><th></th><th>Entró</th><th>Salió</th></tr></thead><tbody>${cuentas.map(([c, v]) => `<tr><td>${esc(c)}</td><td class="num pos">${money(v.ing)}</td><td class="num">${money(v.gas)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Sin movimientos.</p>'}
     </section>
   </div>`;
-  return { html, mount: (root) => mountCharts(root, [['#vzPace', drawPace, { days, real, ideal, today: elapsed - 1, limite: Math.max(0, p.disponible) }]]) };
+  return { html, mount: (root) => mountCharts(root, [['#vzPace', drawPace, { days, real, ideal, today: elapsed - 1, limite: 0 }]]) };
 }
 
 // =====================================================================

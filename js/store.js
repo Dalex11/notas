@@ -1,7 +1,7 @@
 // Capa de datos: Firestore (nube, tiempo real) o localStorage (modo demo) con la misma API.
 import { uid as newId, startOfMonth, addMonths } from './ui.js';
 
-export const COLS = ['movimientos', 'reuniones', 'tareas', 'notas', 'fijos', 'anuales', 'deudas'];
+export const COLS = ['movimientos', 'reuniones', 'tareas', 'notas', 'fijos', 'anuales', 'deudas', 'noLeidos'];
 export const DEL = Symbol('delete');
 
 export const DEFAULT_AJUSTES = {
@@ -39,9 +39,11 @@ addEventListener('offline', () => { store.online = false; store.emit('_sync'); }
 let impl; // implementación activa
 
 export const isCloudConfigured = () => !!self.APP_CONFIG?.firebase?.apiKey;
+export const isDemo = () => /[?&]demo=1/.test(location.search) || sessionStorage.getItem('mipanel:demo') === '1';
+if (/[?&]demo=1/.test(location.search)) sessionStorage.setItem('mipanel:demo', '1');
 
 export async function initStore() {
-  impl = isCloudConfigured() ? await cloudImpl() : localImpl();
+  impl = isCloudConfigured() && !isDemo() ? await cloudImpl() : localImpl();
   return impl.start();
 }
 export const signIn = () => impl.signIn?.();
@@ -85,7 +87,8 @@ function localImpl() {
       store.mode = 'local'; store.user = { displayName: 'Modo demo' }; store.uid = 'demo';
       loadAj();
       COLS.forEach((c) => (store.data[c] = read(c)));
-      if (!localStorage.getItem(K('seeded'))) { (await import('./demo.js')).seed(store, write); localStorage.setItem(K('seeded'), '1'); }
+      // Datos de ejemplo SOLO si se abre con ?demo=1 (para probar). Nunca se muestran datos inventados por defecto.
+      if (isDemo() && !localStorage.getItem(K('seeded'))) { (await import('./demo.js')).seed(store, write); localStorage.setItem(K('seeded'), '1'); }
       store.ready = true; store.emit('*');
       return true;
     },

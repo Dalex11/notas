@@ -1,7 +1,7 @@
 /* Service worker: funciona sin conexión (caché de la app) y recibe notificaciones push de Firebase. */
-const CACHE = 'mipanel-v11';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/app.js', 'js/ui.js', 'js/store.js', 'js/finanzas.js', 'js/agenda.js',
-  'js/notify.js', 'js/ajustes.js', 'js/importar.js', 'js/reportes.js', 'js/editar.js', 'js/grupos.js', 'js/deudas.js', 'js/demo.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
+const CACHE = 'mipanel-v13';
+const SHELL = ['./', 'index.html', 'css/app.css', 'css/tema-magno.css', 'js/config.js', 'js/app.js', 'js/ui.js', 'js/store.js', 'js/finanzas.js', 'js/agenda.js',
+  'js/notify.js', 'js/ajustes.js', 'js/importar.js', 'js/reportes.js', 'js/editar.js', 'js/grupos.js', 'js/deudas.js', 'js/cuentas.js', 'js/resumen.js', 'js/demo.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => Promise.allSettled(SHELL.map((u) => c.add(u)))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
@@ -14,7 +14,7 @@ self.addEventListener('fetch', (e) => {
   if (u.origin === location.origin) {
     e.respondWith(fetch(e.request).then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))));
-  } else if (u.hostname === 'www.gstatic.com') { // SDK de Firebase: caché primero
+  } else if (u.hostname === 'www.gstatic.com' || u.hostname === 'fonts.googleapis.com' || u.hostname === 'fonts.gstatic.com') { // SDK de Firebase y fuentes: caché primero
     e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request).then((res) => { const cp = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); return res; })));
   }
 });

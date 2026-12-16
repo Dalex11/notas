@@ -31,6 +31,11 @@ export function autoGrupo(...textos) {
   return '';
 }
 
+/** Grupo de una nota o reunión: el que elegiste, o el que se detecta por su título ('' = sin grupo a propósito) */
+const plano = (h) => String(h || '').replace(/⟦[^⟧]*⟧/g, ' ').replace(/<[^>]+>/g, ' ').slice(0, 400);
+export const grupoNota = (n) => (n.grupo !== undefined ? (grupoDe(n.grupo)?.nombre || '') : autoGrupo(n.titulo, plano(n.contenido)));
+export const grupoReunion = (r) => (r.grupo !== undefined ? (grupoDe(r.grupo)?.nombre || '') : autoGrupo(r.titulo, r.descripcion));
+
 /** Saca "#sedoc", "#pregrado"… del texto y devuelve el grupo */
 export function hashGrupo(texto) {
   let grupo = '';
@@ -91,8 +96,8 @@ export function gruposSheet() {
   const borrados = [];
   const usos = (n) => store.data.tareas.filter((t) => norm(t.lista) === norm(n)).length;
   openSheet({
-    title: 'Grupos de tareas',
-    body: `<p class="small muted" style="margin:0 0 10px">Toca el círculo para cambiar el color y el nombre para editarlo. Si renombras un grupo, sus tareas se actualizan.</p>
+    title: 'Grupos',
+    body: `<p class="small muted" style="margin:0 0 10px">Toca el círculo para cambiar el color y el nombre para editarlo. Los grupos sirven para tareas, notas y reuniones. Si renombras uno, todo lo que tenga ese grupo se actualiza.</p>
       <div class="list" id="gl"></div>
       <div class="cat-new"><button type="button" class="avatar emo-btn" id="gnC" aria-label="Color del nuevo grupo"><i class="gdot big"></i></button>
         <input class="input" id="gnN" placeholder="Nuevo grupo…" aria-label="Nombre del nuevo grupo"><button class="btn" id="gnA">Agregar</button></div>`,
@@ -132,6 +137,16 @@ export function gruposSheet() {
           else if (!r && borrados.some((b) => norm(b.orig) === norm(t.lista))) items.push({ id: t.id, patch: { lista: '' } });
         }
         await batchUpdate('tareas', items);
+        for (const col of ['notas', 'reuniones']) {
+          const its = [];
+          for (const x of store.data[col]) {
+            if (x.grupo === undefined || x.grupo === '') continue;
+            const r = rows.find((y) => y.orig && norm(y.orig) === norm(x.grupo));
+            if (r && r.nombre !== x.grupo) its.push({ id: x.id, patch: { grupo: r.nombre } });
+            else if (!r && borrados.some((b) => norm(b.orig) === norm(x.grupo))) its.push({ id: x.id, patch: { grupo: '' } });
+          }
+          await batchUpdate(col, its);
+        }
         await saveAjustes({ gruposTareas: rows.map(({ nombre, color }) => ({ nombre, color })) });
         api.close(); toast(items.length ? `Grupos guardados · ${items.length} tareas actualizadas` : 'Grupos guardados');
       };

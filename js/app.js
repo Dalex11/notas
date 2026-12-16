@@ -1,7 +1,8 @@
 // Arranque, navegación, búsqueda global y atajos.
-import { store, initStore, signIn, isCloudConfigured, get } from './store.js';
+import { store, initStore, signIn, isCloudConfigured, isDemo, get } from './store.js';
 import { $, $$, esc, money, openSheet, toast, closeAllSheets, relDay, fmtTime, emptyState, ym } from './ui.js';
-import { viewResumen, viewMovimientos, viewFijos, viewCuentas, movSheet, reviewFlow } from './finanzas.js';
+import { viewResumen, viewMovimientos, viewFijos, movSheet, reviewFlow } from './finanzas.js';
+import { viewCuentas, migrarCuentas } from './cuentas.js';
 import { viewHoy, viewCalendario, viewTareas, viewNotas, tareaSheet, notaSheet, reunionSheet, reunionEdit, notePreview } from './agenda.js';
 import { viewAjustes, applyTheme } from './ajustes.js';
 import { initNotify } from './notify.js';
@@ -85,6 +86,13 @@ function render() {
 let raf = 0;
 const scheduleRender = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (store.ready && (store.user || store.mode === 'local')) render(); }); };
 
+function setupScreen() {
+  $('#bottomNav').innerHTML = ''; $('#fab').hidden = true; $('#sideNav').innerHTML = ''; $('#sync').innerHTML = '';
+  main.innerHTML = `<div class="login"><img src="icons/icon.svg" alt=""><h1 style="margin:16px 0 8px">Falta conectar la app</h1>
+    <p class="muted">No encontré la configuración de Firebase (<code>js/config.js</code>). Súbela a tu repositorio y recarga. No se muestra ningún dato hasta que la app esté conectada a tu cuenta.</p>
+    <button class="btn block" onclick="location.reload()" style="margin-top:18px">Reintentar</button></div>`;
+}
+
 function loginScreen() {
   $('#bottomNav').innerHTML = ''; $('#fab').hidden = true; $('#sideNav').innerHTML = '';
   main.innerHTML = `<div class="login">
@@ -151,6 +159,7 @@ function startApp() {
   render();
   initNotify();
   migrarGrupos().catch((e) => console.warn('grupos', e));
+  try { migrarCuentas(); } catch (e) { console.warn('cuentas', e); }
   // Si llegan movimientos del banco mientras la app está abierta, avisar
   let lastRev = store.data.movimientos.filter((m) => m.revisar).length;
   store.on((c) => { if (c !== 'movimientos') return; const n = store.data.movimientos.filter((m) => m.revisar).length; if (n > lastRev) toast(`✉️ ${n - lastRev} movimiento${n - lastRev > 1 ? 's' : ''} nuevo${n - lastRev > 1 ? 's' : ''} de Bancolombia`, { action: 'Revisar', onAction: reviewFlow, ms: 8000 }); lastRev = n; });
@@ -171,13 +180,17 @@ async function boot() {
   // Refresca tiempos relativos ("en 5 min") cada minuto
   setInterval(() => { if (!document.querySelector('.sheet') && !main.contains(document.activeElement) && ['hoy', 'calendario', 'tareas'].includes(current?.path)) scheduleRender(); }, 60000);
   try {
+    if (!isCloudConfigured() && !isDemo()) return setupScreen();
     const ok = await initStore();
     renderSync(); renderBanner();
     if (store.mode === 'cloud' && !ok) { loginScreen(); store.on((c) => c === '*' && store.user && startApp()); return; }
     startApp();
   } catch (e) {
     console.error(e);
-    main.innerHTML = emptyState('⚠️', 'No se pudo iniciar', (isCloudConfigured() ? 'Revisa tu conexión y la configuración de Firebase en js/config.js. ' : '') + (e.message || e), '<button class="btn" onclick="location.reload()">Reintentar</button>');
+    $('#bottomNav').innerHTML = ''; $('#fab').hidden = true;
+    main.innerHTML = !navigator.onLine
+      ? emptyState('📡', 'Sin conexión', 'Conéctate a internet para cargar tus datos. La próxima vez que la abras con internet, quedará lista para usarse también sin conexión.', '<button class="btn primary" onclick="location.reload()">Reintentar</button>')
+      : emptyState('⚠️', 'No se pudo iniciar', 'Revisa tu conexión y la configuración de Firebase en js/config.js. (' + (e.message || e) + ')', '<button class="btn" onclick="location.reload()">Reintentar</button>');
   }
 }
 boot();

@@ -1,8 +1,11 @@
 // Módulo de Finanzas: resumen, movimientos, gastos fijos (mensuales/anuales) y cuentas.
 import { store, add, set, update, remove, saveAjustes, loadOlder, DEL, get } from './store.js';
 import { mensualHTML, anualHTML } from './reportes.js';
+import { comoVoy, heroHTML, comoVoyHTML, proximosHTML, cuentasHTML, personasHTML, cierreHTML, bindResumen, ingresosFijos } from './resumen.js';
 import { categoriasSheet, pickEmoji, reemplazarCuenta, usosCuenta, cambiarCategoriaSheet, cambiarCuentaSheet } from './editar.js';
 import { batchUpdate } from './store.js';
+import { saldoCuenta, tipoCuenta, cuentas as cuentasActivas, bolsillosDe, esTarjeta, cuentaPorNombre } from './cuentas.js';
+export { saldoCuenta } from './cuentas.js';
 import { deudaDeMov, deudaEdit, deudaSheet, totales as totalesDeudas, saldo as saldoDeuda } from './deudas.js';
 import { esc, money, moneyHTML, moneyShort, parseMonto, openSheet, confirmSheet, toast, emptyState, moneyInput, startOfMonth, addMonths, ym, monthName,
   fmtDate, fmtTime, relDay, toDateInput, toTimeInput, fromInputs, startOfDay, DAY, $, $$ } from './ui.js';
@@ -13,16 +16,6 @@ const cuentaEmoji = (n) => store.ajustes.cuentas.find((c) => c.nombre === n)?.em
 const ceil100 = (n) => Math.ceil(n / 100) * 100;
 const inMonth = (t, m) => t >= m && t < addMonths(m, 1);
 
-export function saldoCuenta(c) {
-  let s = Number(c.saldoBase) || 0;
-  for (const m of store.data.movimientos) {
-    if ((m.fecha || 0) < (c.corte || 0)) continue;
-    if (m.tipo === 'ingreso' && m.cuenta === c.nombre) s += m.monto;
-    else if (m.tipo === 'gasto' && m.cuenta === c.nombre) s -= m.monto;
-    else if (m.tipo === 'transferencia') { if (m.cuenta === c.nombre) s -= m.monto; if (m.destino === c.nombre) s += m.monto; }
-  }
-  return s;
-}
 export function statsMes(m) {
   const movs = store.data.movimientos.filter((x) => inMonth(x.fecha, m));
   const ing = movs.filter((x) => x.tipo === 'ingreso').reduce((a, x) => a + x.monto, 0);
@@ -109,56 +102,74 @@ function bindMovRows(root) { $$('[data-mov]', root).forEach((b) => b.onclick = (
 // ====================== Vista: Resumen ======================
 export function viewResumen(main) {
   if (ui.vista === 'anio') return viewAnual(main);
-  const p = plan(ui.month);
-  const isNow = ui.month === startOfMonth();
+  const mes = ui.month, isNow = mes === startOfMonth();
+  const p = plan(mes);
   const revisar = store.data.movimientos.filter((m) => m.revisar);
-  const saldoTotal = store.ajustes.cuentas.reduce((a, c) => a + saldoCuenta(c), 0);
-  const usedPct = p.disponible > 0 ? Math.min(100, (p.variable / p.disponible) * 100) : 100;
-  const pendFijos = store.data.fijos.filter((f) => f.activo !== false).map((f) => ({ f, e: fijoEstado(f, ui.month) })).filter((x) => x.e.st !== 'pagado' && x.e.st !== 'omitido')
-    .sort((a, b) => (a.e.due || 0) - (b.e.due || 0));
-  const cats = Object.entries(p.porCat).sort((a, b) => b[1] - a[1]);
-  const maxCat = cats[0]?.[1] || 1;
-  const months = Array.from({ length: 6 }, (_, i) => addMonths(ui.month, i - 5)).map((m) => ({ m, ...statsMes(m) }));
-  const maxM = Math.max(1, ...months.map((x) => Math.max(x.ing, x.gas)));
-  const year = new Date(ui.month).getFullYear();
-  const yIng = store.data.movimientos.filter((m) => m.tipo === 'ingreso' && new Date(m.fecha).getFullYear() === year).reduce((a, m) => a + m.monto, 0);
-  const yGas = store.data.movimientos.filter((m) => m.tipo === 'gasto' && new Date(m.fecha).getFullYear() === year).reduce((a, m) => a + m.monto, 0);
-
-  const rep = mensualHTML(ui.month, p);
+  const noLeidos = store.data.noLeidos || [];
+  const r = isNow ? comoVoy(mes) : null;
+  const rep = mensualHTML(mes, { ...p, disponible: 0 });
+  // Presupuesto (el antiguo plan): usa los sueldos esperados si aún no llegan
+  const esperado = ingresosFijos().reduce((a, i) => a + i.valor, 0);
+  const ingresoPlan = Math.max(p.ing, esperado);
+  const paraDia = ingresoPlan - p.fijos - p.provAnual - p.ahorro;
   main.innerHTML = `
-  <div class="page-head"><div><h1>Finanzas</h1><p>Tu plan del mes, en un vistazo.</p></div>${vistaSeg()}</div>
-  <div style="display:flex;justify-content:center;margin:-6px 0 10px">${monthNav('mn')}</div>
-  ${revisar.length ? `<button class="card row" id="goReview" style="border-color:var(--warn);background:var(--warn-bg);margin-bottom:12px">
-      <span class="avatar" style="background:var(--surface)">✉️</span><span class="grow"><span class="title">${revisar.length} movimiento${revisar.length > 1 ? 's' : ''} de Bancolombia por categorizar</span>
-      <span class="sub">Llegaron de tu correo. Toca para revisarlos en segundos.</span></span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>` : ''}
-  <div class="grid cols-2">
-    <section class="card hero kpi" aria-label="Disponible para gastar">
-      <div class="lbl muted">${isNow ? 'Te queda para gastar este mes' : 'Quedó para gastar'}</div>
-      <div class="val num">${moneyHTML(p.restante)}</div>
-      <div class="bar ${p.restante < 0 ? 'over' : ''}"><i style="width:${usedPct}%"></i></div>
-      <div class="small muted" style="margin-top:8px">Gastaste ${money(p.variable)} de ${money(Math.max(0, p.disponible))} disponibles (sin contar fijos ni ahorro)</div>
-    </section>
-    <section class="card">
-      <h3 style="margin-bottom:8px">Plan del mes</h3>
-      <div class="hbar" style="grid-template-columns:1fr auto"><span>💼 Ingresos</span><strong class="num pos">${money(p.ing)}</strong></div>
-      <div class="hbar" style="grid-template-columns:1fr auto"><span>📅 Gastos fijos</span><span class="num">− ${money(p.fijos)}</span></div>
-      <div class="hbar" style="grid-template-columns:1fr auto"><span>📆 Provisión anuales (÷12)</span><span class="num">− ${money(p.provAnual)}</span></div>
-      <div class="hbar" style="grid-template-columns:1fr auto"><span>🐷 Meta de ahorro</span><span class="num">− ${money(p.ahorro)}</span></div>
-      <div class="hbar" style="grid-template-columns:1fr auto;border-top:1px solid var(--line);margin-top:4px"><strong>Para gastar</strong><strong class="num">${money(p.disponible)}</strong></div>
-      <a class="hbar" href="#/fin/cuentas" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit"><span class="muted">🏦 Saldo en tus cuentas</span><span class="num">${money(saldoTotal)} ›</span></a>
-      ${(() => { const t = totalesDeudas(); return t.n ? `<a class="hbar" href="#/fin/deudas" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit"><span class="muted">🤝 Deudas</span><span class="num small">${t.meDeben ? `<span class="pos">te deben ${money(t.meDeben)}</span>` : ''}${t.meDeben && t.debo ? ' · ' : ''}${t.debo ? `<span class="neg">debes ${money(t.debo)}</span>` : ''} ›</span></a>` : ''; })()}
-    </section>
+  <div class="page-head"><div><h1>Finanzas</h1><p>Tu plata, clara.</p></div>${vistaSeg()}</div>
+  <div style="display:flex;justify-content:center;align-items:center;gap:8px;margin:-6px 0 10px">${monthNav('mn')}${isNow ? '' : '<span class="tag">Mes cerrado</span>'}</div>
+  ${revisar.length ? `<button class="card row" id="goReview" style="border-color:var(--amber);background:var(--amber-bg);margin-bottom:12px">
+      <span class="avatar" style="background:var(--surface)">✉️</span><span class="grow"><span class="title">${revisar.length} movimiento${revisar.length > 1 ? 's' : ''} del correo por categorizar</span>
+      <span class="sub">Llegaron de tus bancos. Tócalos para ordenarlos en segundos.</span></span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>` : ''}
+  ${noLeidos.length ? `<button class="card row" id="goNoLeidos" style="margin-bottom:12px"><span class="avatar">📩</span><span class="grow"><span class="title">${noLeidos.length} correo${noLeidos.length > 1 ? 's' : ''} del banco que no pude leer</span>
+      <span class="sub">Regístralo${noLeidos.length > 1 ? 's' : ''} con un toque o descártalo${noLeidos.length > 1 ? 's' : ''}.</span></span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>` : ''}
+  <div class="res-grid">
+    <div class="res-main">
+      ${heroHTML(mes)}
+      ${isNow ? comoVoyHTML(r) : cierreHTML(mes)}
+      ${isNow ? proximosHTML(r, mes) : ''}
+    </div>
+    <div class="res-side">
+      ${cuentasHTML(isNow ? Infinity : addMonths(mes, 1))}
+      ${isNow ? personasHTML() : ''}
+    </div>
   </div>
-
-  <div class="section"><h2>Fijos pendientes</h2><a class="btn sm ghost" href="#/fin/fijos">Ver todos</a></div>
-  ${pendFijos.length ? `<div class="list">${pendFijos.slice(0, 5).map(({ f, e }) => fijoRow(f, e)).join('')}</div>`
-    : `<div class="card flat" style="text-align:center">🎉 Todos los gastos fijos de ${monthName(ui.month)} están pagados.</div>`}
-
-  ${rep.html}`;
+  <details class="more res-analisis" ${matchMedia('(min-width:900px)').matches || !isNow ? 'open' : ''}><summary>📊 Ver análisis del mes</summary>${rep.html}
+    <details class="more" style="margin-top:12px"><summary>🧮 Presupuesto del mes</summary>
+      <div class="card" style="margin-top:8px">
+        ${ingresoPlan ? `<div class="hbar" style="grid-template-columns:1fr auto"><span>💼 ${p.ing >= esperado ? 'Ingresos del mes' : 'Si entra lo esperado'}</span><strong class="num">${money(ingresoPlan)}</strong></div>
+        <div class="hbar" style="grid-template-columns:1fr auto"><span>📅 Gastos fijos</span><span class="num">− ${money(p.fijos)}</span></div>
+        <div class="hbar" style="grid-template-columns:1fr auto"><span>📆 Provisión anuales (÷12)</span><span class="num">− ${money(p.provAnual)}</span></div>
+        <div class="hbar" style="grid-template-columns:1fr auto"><span>🐷 Meta de ahorro</span><span class="num">− ${money(p.ahorro)}</span></div>
+        <div class="hbar" style="grid-template-columns:1fr auto;border-top:1px solid var(--line)"><strong>Para el día a día</strong><strong class="num">${money(paraDia)}</strong></div>
+        <div class="hbar" style="grid-template-columns:1fr auto"><span>Llevas gastado</span><span class="num">${money(p.variable)}</span></div>
+        <div class="hbar" style="grid-template-columns:1fr auto"><span>Te quedan</span><strong class="num ${paraDia - p.variable < 0 ? (isNow ? 'amber-t' : 'neg') : ''}">${money(paraDia - p.variable)}</strong></div>`
+        : '<p class="small muted" style="margin:0">Agrega tus sueldos esperados para ver tu presupuesto. <button class="linkbtn" data-cfg-ing>Agregar</button></p>'}
+      </div></details>
+  </details>`;
   bindMonthNav(main, () => viewResumen(main));
   $('#goReview', main)?.addEventListener('click', reviewFlow);
-  bindFijoRows(main); bindVista(main);
+  $('#goNoLeidos', main)?.addEventListener('click', noLeidosSheet);
+  bindVista(main); bindResumen(main);
   rep.mount(main);
+}
+
+/** Correos de bancos que el lector no entendió: registrar a mano o descartar */
+function noLeidosSheet() {
+  openSheet({
+    title: 'Correos del banco sin leer', body: '<div id="nl"></div>',
+    onMount(el, api) {
+      const render = () => {
+        const list = (store.data.noLeidos || []).slice().sort((a, b) => b.fecha - a.fecha);
+        if (!list.length) { $('#nl', el).innerHTML = emptyState('✅', 'Nada pendiente', 'Todos los correos quedaron registrados.'); return; }
+        $('#nl', el).innerHTML = `<p class="small muted" style="margin-top:0">El lector no entendió estos correos. Si me envías el texto, puedo enseñarle el formato.</p>` + list.map((n) => `<div class="card flat" style="margin-bottom:10px">
+          <div class="small muted">${esc(n.banco)} · ${fmtDate(n.fecha, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</div>
+          <strong>${esc(n.asunto || '(sin asunto)')}</strong><p class="small" style="white-space:pre-wrap;margin:6px 0">${esc(n.extracto)}</p>
+          <div class="btn-row"><button class="btn sm primary" data-reg="${esc(n.id)}">Registrar</button><button class="btn sm" data-copy="${esc(n.id)}">Copiar texto</button><button class="btn sm danger" data-desc="${esc(n.id)}">Descartar</button></div></div>`).join('');
+        $$('[data-reg]', el).forEach((b) => b.onclick = () => { const n = list.find((x) => x.id === b.dataset.reg); remove('noLeidos', n.id); api.close(); setTimeout(() => movSheet(null, { tipo: 'gasto', cuenta: n.cuenta, fecha: n.fecha, concepto: '' }), 60); });
+        $$('[data-copy]', el).forEach((b) => b.onclick = () => { const n = list.find((x) => x.id === b.dataset.copy); navigator.clipboard?.writeText(`${n.banco}\n${n.asunto}\n${n.extracto}`).then(() => toast('Texto copiado')); });
+        $$('[data-desc]', el).forEach((b) => b.onclick = () => { remove('noLeidos', b.dataset.desc); });
+      };
+      render(); const off = store.on((c) => c === 'noLeidos' && render()); api._off = off;
+    }
+  });
 }
 
 function vistaSeg() {
@@ -204,7 +215,7 @@ export function viewMovimientos(main, params) {
   <div class="search-box" style="margin-bottom:10px"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input class="input" id="movQ" type="search" placeholder="Buscar en todos los movimientos…" value="${esc(ui.q)}" aria-label="Buscar movimientos"></div>
   <div class="chips">${chip('todos', 'Todos')}${chip('gasto', 'Gastos')}${chip('ingreso', 'Ingresos')}${chip('revisar', `Por revisar${nRev ? ` <span class="tag warn">${nRev}</span>` : ''}`)}
-    <select class="chip" id="fCuenta" aria-label="Filtrar por cuenta"><option value="">Todas las cuentas</option>${store.ajustes.cuentas.map((c) => `<option ${ui.cuenta === c.nombre ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></div>
+    <select class="chip" id="fCuenta" aria-label="Filtrar por cuenta"><option value="">Todas las cuentas</option>${cuentasActivas().map((c) => `<option ${ui.cuenta === c.nombre ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></div>
   <p class="small muted" style="margin:4px 2px 12px">${list.length} movimientos · <span class="pos">+${money(tot('ingreso'))}</span> · −${money(tot('gasto'))}</p>
   ${list.length ? `<div class="list">${[...groups].map(([d, ms]) => `<div class="day-head"><span>${relDay(d)}</span><span class="num">${money(ms.reduce((a, m) => a + (m.tipo === 'ingreso' ? m.monto : m.tipo === 'gasto' ? -m.monto : 0), 0))}</span></div>${ms.map(movRow).join('')}`).join('')}</div>`
     : emptyState('🧾', q ? 'Sin resultados' : 'Sin movimientos', q ? 'Prueba con otra palabra o monto.' : 'Toca + para registrar tu primer gasto o ingreso. Los de Bancolombia llegan solos desde tu correo.')}
@@ -239,9 +250,18 @@ export function viewMovimientos(main, params) {
 }
 
 // ====================== Formulario de movimiento ======================
+/** Cuentas en orden: bancos (con sus bolsillos debajo), efectivo, tarjetas */
+function cuentasOrdenadas() {
+  const cs = cuentasActivas(); const out = [];
+  cs.filter((c) => tipoCuenta(c) === 'banco').forEach((b) => { out.push(b); out.push(...bolsillosDe(b.id)); });
+  out.push(...cs.filter((c) => tipoCuenta(c) === 'efectivo'), ...cs.filter((c) => tipoCuenta(c) === 'credito'));
+  cs.forEach((c) => { if (!out.includes(c)) out.push(c); });
+  return out;
+}
+const chipCuenta = (c, attr, sel) => `<button type="button" class="chip ${tipoCuenta(c) === 'bolsillo' ? 'chip-sub' : ''}" data-${attr}="${esc(c.nombre)}" aria-pressed="${sel === c.nombre}">${tipoCuenta(c) === 'bolsillo' ? '↳ ' : ''}${c.emoji || ''} ${esc(c.nombre)}</button>`;
 export function movSheet(m, preset = {}, opts = {}) {
   const isNew = !m;
-  const d = m ? { ...m } : { tipo: 'gasto', fecha: Date.now(), cuenta: store.ajustes.cuentas[0]?.nombre, categoria: '', concepto: '', monto: '', ...preset };
+  const d = m ? { ...m } : { tipo: 'gasto', fecha: Date.now(), cuenta: (cuentasActivas().find((c) => tipoCuenta(c) === 'banco') || cuentasActivas()[0])?.nombre, categoria: '', concepto: '', monto: '', ...preset };
   const mesD = startOfMonth(d.fecha);
   const fijosPend = store.data.fijos.filter((f) => f.activo !== false && (!['pagado', 'omitido'].includes(fijoEstado(f, mesD).st) || f.id === d.fijoId));
   const anualesPend = store.data.anuales.filter((a) => a.estado !== 'pagado' || a.id === d.anualId);
@@ -261,9 +281,12 @@ export function movSheet(m, preset = {}, opts = {}) {
         <span class="suggest" id="sug"></span></div>
       <div class="field" id="catField"><span class="lbl-t">Categoría</span><div class="cat-grid" id="cats"></div></div>
       <div class="field"><span class="lbl-t" id="lblCuenta">${d.tipo === 'transferencia' ? 'Desde' : 'Cuenta'}</span>
-        <div class="chips" id="cuentas">${store.ajustes.cuentas.map((c) => `<button type="button" class="chip" data-cuenta="${esc(c.nombre)}" aria-pressed="${d.cuenta === c.nombre}">${c.emoji} ${esc(c.nombre)}</button>`).join('')}</div></div>
+        <div class="chips wrap" id="cuentas">${cuentasOrdenadas().map((c) => chipCuenta(c, 'cuenta', d.cuenta)).join('')}</div></div>
+      <div class="field" id="cuotasField" ${d.tipo === 'gasto' && esTarjeta(d.cuenta) ? '' : 'hidden'}><label for="fCuotas">💳 ¿A cuántas cuotas?</label>
+        <select class="input" id="fCuotas">${[1, 2, 3, 4, 5, 6, 9, 12, 18, 24, 36, 48].map((n) => `<option value="${n}" ${(+d.cuotas || 1) === n ? 'selected' : ''}>${n === 1 ? '1 cuota (de contado)' : n + ' cuotas'}</option>`).join('')}</select>
+        <span class="hint" id="cuotaHint"></span></div>
       <div class="field" id="destField" ${d.tipo === 'transferencia' ? '' : 'hidden'}><span class="lbl-t">Hacia</span>
-        <div class="chips" id="destinos">${store.ajustes.cuentas.map((c) => `<button type="button" class="chip" data-dest="${esc(c.nombre)}" aria-pressed="${d.destino === c.nombre}">${c.emoji} ${esc(c.nombre)}</button>`).join('')}</div></div>
+        <div class="chips wrap" id="destinos">${cuentasOrdenadas().map((c) => chipCuenta(c, 'dest', d.destino)).join('')}</div></div>
       <div class="two"><div class="field"><label for="fFecha">Fecha</label><input class="input" type="date" id="fFecha" value="${toDateInput(d.fecha)}"></div>
         <div class="field"><label for="fHora">Hora</label><input class="input" type="time" id="fHora" value="${toTimeInput(d.fecha)}"></div></div>
       <div id="linkFields" ${d.tipo === 'gasto' ? '' : 'hidden'}>
@@ -301,15 +324,21 @@ export function movSheet(m, preset = {}, opts = {}) {
       $$('[data-tipo]', el).forEach((b) => b.onclick = () => {
         d.tipo = b.dataset.tipo; $$('[data-tipo]', el).forEach((x) => x.setAttribute('aria-pressed', x === b));
         $('#destField', el).hidden = d.tipo !== 'transferencia'; $('#catField', el).hidden = d.tipo === 'transferencia';
-        $('#linkFields', el).hidden = d.tipo !== 'gasto'; $('#lblCuenta', el).textContent = d.tipo === 'transferencia' ? 'Desde' : 'Cuenta'; renderCats();
+        $('#linkFields', el).hidden = d.tipo !== 'gasto'; $('#lblCuenta', el).textContent = d.tipo === 'transferencia' ? 'Desde' : 'Cuenta'; renderCats(); updCuotas();
       });
       $('#catField', el).hidden = d.tipo === 'transferencia';
-      $$('[data-cuenta]', el).forEach((b) => b.onclick = () => { d.cuenta = b.dataset.cuenta; $$('[data-cuenta]', el).forEach((x) => x.setAttribute('aria-pressed', x === b)); });
+      const updCuotas = () => {
+        const show = d.tipo === 'gasto' && esTarjeta(d.cuenta); $('#cuotasField', el).hidden = !show;
+        const n = +$('#fCuotas', el).value || 1, v = parseMonto(montoI.value);
+        $('#cuotaHint', el).textContent = show && n > 1 && v ? `${n} cuotas de ${money(v / n)} (sin intereses)` : '';
+      };
+      $('#fCuotas', el).onchange = updCuotas; montoI.addEventListener('input', updCuotas);
+      $$('[data-cuenta]', el).forEach((b) => b.onclick = () => { d.cuenta = b.dataset.cuenta; $$('[data-cuenta]', el).forEach((x) => x.setAttribute('aria-pressed', x === b)); updCuotas(); });
       $$('[data-dest]', el).forEach((b) => b.onclick = () => { d.destino = b.dataset.dest; $$('[data-dest]', el).forEach((x) => x.setAttribute('aria-pressed', x === b)); });
       $('[data-del]', el)?.addEventListener('click', () => { api.close(); deleteMov(m); });
       $('[data-godeuda]', el)?.addEventListener('click', (e) => { api.close(); setTimeout(() => deudaSheet(get('deudas', e.target.dataset.godeuda)), 50); });
       $('[data-mkdeuda]', el)?.addEventListener('click', (e) => { api.close(); setTimeout(() => deudaEdit(null, { tipo: e.target.dataset.mkdeuda, monto: m.monto, concepto: m.concepto, fecha: m.fecha, movId: m.id }), 50); });
-      $('[data-gonote]', el)?.addEventListener('click', (e) => { api.close(); setTimeout(() => import('./agenda.js').then((a) => a.notaSheet(get('notas', e.target.dataset.gonote))), 50); });
+      $('[data-gonote]', el)?.addEventListener('click', (e) => { api.close(); setTimeout(() => import('./agenda.js').then((a) => a.notaSheet(get('notas', e.target.dataset.gonote), { foco: { k: 'm', id: m.id } })), 50); });
       $('[data-save]', el).onclick = () => {
         const monto = parseMonto(montoI.value);
         if (!monto || monto <= 0) { montoI.focus(); montoI.setCustomValidity('x'); toast('Escribe el valor del movimiento'); return; }
@@ -317,7 +346,8 @@ export function movSheet(m, preset = {}, opts = {}) {
         const fecha = fromInputs($('#fFecha', el).value, $('#fHora', el).value) || Date.now();
         const fijoId = d.tipo === 'gasto' ? $('#fFijo', el)?.value || '' : '';
         const anualId = d.tipo === 'gasto' ? $('#fAnual', el)?.value || '' : '';
-        const rec = { tipo: d.tipo, monto, concepto: d.concepto.trim(), categoria: d.tipo === 'transferencia' ? '' : d.categoria || '', cuenta: d.cuenta, fecha,
+        const cuotas = d.tipo === 'gasto' && esTarjeta(d.cuenta) ? +$('#fCuotas', el).value || 1 : 1;
+        const rec = { cuotas: cuotas > 1 ? cuotas : DEL, tipo: d.tipo, monto, concepto: d.concepto.trim(), categoria: d.tipo === 'transferencia' ? '' : d.categoria || '', cuenta: d.cuenta, fecha,
           destino: d.tipo === 'transferencia' ? d.destino : DEL, fijoId: fijoId || DEL, anualId: anualId || DEL, revisar: DEL };
         if (!rec.concepto && fijoId) rec.concepto = 'Pago ' + get('fijos', fijoId).nombre;
         if (!rec.concepto && anualId) rec.concepto = 'Pago ' + get('anuales', anualId).nombre;
@@ -437,10 +467,10 @@ function catSelect(id, val) {
   return `<select class="input" id="${id}">${store.ajustes.categorias.map((c) => `<option ${c.nombre === val ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select>`;
 }
 function cuentaSelect(id, val) {
-  return `<select class="input" id="${id}">${store.ajustes.cuentas.map((c) => `<option ${c.nombre === val ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select>`;
+  return `<select class="input" id="${id}">${cuentasActivas().map((c) => `<option ${c.nombre === val ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select>`;
 }
 
-function fijoSheet(f) {
+export function fijoSheet(f) {
   const e = fijoEstado(f, ui.month);
   const key = ym(ui.month);
   openSheet({
@@ -491,7 +521,7 @@ function fijoEdit(f) {
     }
   });
 }
-function anualSheet(a) {
+export function anualSheet(a) {
   const e = anualEstado(a);
   openSheet({
     title: esc(a.nombre),
@@ -535,65 +565,3 @@ function anualEdit(a) {
   });
 }
 
-// ====================== Vista: Cuentas ======================
-export function viewCuentas(main) {
-  const cs = store.ajustes.cuentas.map((c) => ({ c, s: saldoCuenta(c) }));
-  const total = cs.reduce((a, x) => a + x.s, 0);
-  main.innerHTML = `
-  <div class="page-head"><div><h1>Cuentas</h1><p>Saldo calculado con tus movimientos.</p></div></div>
-  <div class="card hero kpi" style="margin-bottom:12px"><div class="lbl muted">Total en todas las cuentas</div><div class="val num">${moneyHTML(total)}</div></div>
-  <div class="list">${cs.map(({ c, s }) => `<button class="row" data-cta="${esc(c.id)}"><span class="avatar">${c.emoji}</span>
-    <span class="grow"><span class="title">${esc(c.nombre)}</span><span class="sub">${c.corte ? 'Ajustado el ' + fmtDate(c.corte, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Saldo inicial ' + money(c.saldoBase)}</span></span>
-    <span class="amt num ${s < 0 ? 'neg' : ''}">${money(s)}</span></button>`).join('')}</div>
-  <p class="small muted" style="margin-top:12px">💡 Si un saldo no coincide con tu banco, toca la cuenta y usa <strong>Ajustar al saldo real</strong>. Desde ese momento se calcula con tus nuevos movimientos.</p>
-  <div style="margin-top:12px"><button class="btn block" id="addCta">+ Agregar cuenta</button></div>`;
-  $$('[data-cta]', main).forEach((b) => b.onclick = () => cuentaSheet(store.ajustes.cuentas.find((c) => c.id === b.dataset.cta)));
-  $('#addCta', main).onclick = () => cuentaSheet(null);
-}
-function cuentaSheet(c) {
-  const isNew = !c; const saldo = c ? saldoCuenta(c) : 0;
-  c = c || { id: 'c' + Date.now().toString(36), nombre: '', emoji: '🏦', saldoBase: 0, corte: 0 };
-  let emoji = c.emoji || '🏦';
-  openSheet({
-    title: isNew ? 'Nueva cuenta' : 'Editar cuenta',
-    body: `<div class="two" style="grid-template-columns:72px 1fr;align-items:end"><div class="field"><span class="lbl-t">Ícono</span><button type="button" class="avatar emo-btn big" id="e" aria-label="Cambiar ícono">${emoji}</button></div>
-      <div class="field"><label for="n">Nombre</label><input class="input" id="n" value="${esc(c.nombre)}" ${isNew ? 'autofocus' : ''}></div></div>
-      ${isNew ? '' : `<p class="hint" style="margin:-6px 0 12px">Si cambias el nombre, se actualiza en ${usosCuenta(c.nombre)} registros.${c.nombre === 'Bancolombia' ? ' Recuerda cambiar también <code>CUENTA_BANCO</code> en el Apps Script.' : ''}</p>`}
-      <div class="field"><label for="s">${isNew ? 'Saldo actual' : 'Saldo real hoy (si no coincide con tu banco, corrígelo aquí)'}</label><input class="input num" id="s" inputmode="decimal" value="${saldo.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}"></div>`,
-    foot: `${isNew || store.ajustes.cuentas.length < 2 ? '' : '<button class="btn danger" data-del>Eliminar</button>'}<button class="btn primary" data-save>Guardar</button>`,
-    onMount(el, api) {
-      moneyInput($('#s', el));
-      $('#e', el).onclick = async () => { const e = await pickEmoji(emoji); if (e) { emoji = e; $('#e', el).textContent = e; } };
-      $('[data-save]', el).onclick = async () => {
-        const nombre = $('#n', el).value.trim(); if (!nombre) return toast('Escribe un nombre');
-        if (store.ajustes.cuentas.some((x) => x.id !== c.id && x.nombre.toLowerCase() === nombre.toLowerCase())) return toast('Ya tienes una cuenta con ese nombre');
-        const nuevo = parseMonto($('#s', el).value);
-        const changed = isNew || Math.round(nuevo * 100) !== Math.round(saldo * 100);
-        const renamed = !isNew && nombre !== c.nombre;
-        if (renamed) await reemplazarCuenta(c.nombre, nombre);
-        const rec = { ...c, nombre, emoji, ...(changed ? { saldoBase: nuevo, corte: Date.now() } : {}) };
-        const cuentas = isNew ? [...store.ajustes.cuentas, rec] : store.ajustes.cuentas.map((x) => (x.id === c.id ? rec : x));
-        saveAjustes({ cuentas }); api.close();
-        toast(renamed ? `Cuenta renombrada a ${nombre} en todos tus registros` : changed && !isNew ? `Saldo de ${nombre} ajustado a ${money(nuevo)}` : 'Cuenta guardada');
-      };
-      $('[data-del]', el)?.addEventListener('click', () => {
-        const n = usosCuenta(c.nombre); const otras = store.ajustes.cuentas.filter((x) => x.id !== c.id);
-        api.close();
-        setTimeout(() => openSheet({
-          title: `¿Eliminar ${esc(c.nombre)}?`,
-          body: n ? `<p class="muted" style="margin-top:0">Tiene ${n} registros. ¿Qué hacemos con ellos?</p>
-              <label class="check"><input type="radio" name="dc" value="mover" checked> Pasarlos a <select class="input" id="dst" style="width:auto;min-height:40px">${otras.map((x) => `<option>${esc(x.nombre)}</option>`).join('')}</select></label>
-              <label class="check"><input type="radio" name="dc" value="dejar"> Dejarlos como están (la cuenta ya no se mostrará)</label>`
-            : '<p class="muted" style="margin-top:0">No tiene registros.</p>',
-          foot: `<button class="btn" data-close>Cancelar</button><button class="btn primary" data-go>Eliminar cuenta</button>`,
-          onMount(el2, api2) {
-            $('[data-go]', el2).onclick = async () => {
-              if (n && $('input[name="dc"]:checked', el2).value === 'mover') await reemplazarCuenta(c.nombre, $('#dst', el2).value);
-              saveAjustes({ cuentas: otras }); api2.close(); toast(`Cuenta ${c.nombre} eliminada`);
-            };
-          }
-        }), 50);
-      });
-    }
-  });
-}

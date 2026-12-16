@@ -50,8 +50,18 @@ export function seed(store, write) {
     if (k === 4) mv.push({ id: `h${k}x`, fecha: dd(12), tipo: 'gasto', monto: 761400, concepto: 'SOAT moto', categoria: 'Vehiculo', cuenta: 'Bancolombia', fuente: 'manual' });
   }
   store.data.movimientos = mv;
-  store.ajustes.cuentas[0].saldoBase = 1250000; store.ajustes.cuentas[0].corte = new Date(Y, M, 1).getTime();
-  store.ajustes.cuentas[1].saldoBase = 85000; store.ajustes.cuentas[2].saldoBase = 120000;
+  store.ajustes.cuentas = [
+    { id: 'bancolombia', nombre: 'Bancolombia', emoji: '🏦', tipo: 'banco', saldoBase: 1250000, corte: new Date(Y, M, 1).getTime() },
+    { id: 'viaje', nombre: 'Viaje', emoji: '✈️', tipo: 'bolsillo', padre: 'bancolombia', meta: 3000000, saldoBase: 800000, corte: new Date(Y, M, 1).getTime() },
+    { id: 'nequi', nombre: 'Nequi', emoji: '📱', tipo: 'banco', saldoBase: 85000, corte: new Date(Y, M, 1).getTime() },
+    { id: 'efectivo', nombre: 'Efectivo', emoji: '💵', tipo: 'efectivo', saldoBase: 120000, corte: new Date(Y, M, 1).getTime() },
+    { id: 'credito-nu', nombre: 'Crédito NU', emoji: '💳', tipo: 'credito', banco: 'Nu', cuentaPago: 'bancolombia', diaCorte: 15, diaPago: 5, cupo: 4000000, saldoBase: 0, corte: new Date(Y, M - 2, 1).getTime() }
+  ];
+  store.ajustes.ingresosFijos = [{ id: 'if1', nombre: 'Pago Univalle SeDoc', valor: 3085500, dia: 9 }, { id: 'if2', nombre: 'Pago Sira', valor: 3179000, dia: 23 }];
+  mv.push({ id: 'tc1', fecha: new Date(Y, M - 1, 20, 18).getTime(), tipo: 'gasto', monto: 1200000, concepto: 'Celular nuevo', categoria: 'Otros', cuenta: 'Crédito NU', cuotas: 6, fuente: 'manual' },
+    { id: 'tc2', fecha: new Date(Y, M - 1, 28, 13).getTime(), tipo: 'gasto', monto: 89000, concepto: 'Restaurante', categoria: 'Comida', cuenta: 'Crédito NU', fuente: 'manual' },
+    { id: 'tc3', fecha: Date.now() - 864e5, tipo: 'gasto', monto: 45000, concepto: 'Netflix y Spotify', categoria: 'Suscripciones', cuenta: 'Crédito NU', fuente: 'manual' },
+    { id: 'bv1', fecha: Date.now() - 2 * 864e5, tipo: 'transferencia', monto: 200000, concepto: 'Guardar en Viaje', cuenta: 'Bancolombia', destino: 'Viaje', fuente: 'manual' });
 
   const guests = ['LUZ MILENA RIASCOS ERAZO', 'JAMES VALENCIA ESPINOSA', 'SECRETARIA MATRICULA FINANCIERA', 'INGRID LICETH SANCHEZ RAMOS', 'RAUL ANDRES RAMIREZ MUÑOZ', 'CESAR ALBERTO BECERRA RAMIREZ']
     .map((n, i) => ({ nombre: n, estado: ['ACCEPTED', 'DECLINED', 'ACCEPTED', 'NEEDS-ACTION', 'ACCEPTED', 'NEEDS-ACTION'][i] }));

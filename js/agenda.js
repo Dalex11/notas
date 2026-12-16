@@ -3,8 +3,9 @@ import { store, add, set, update, remove, DEL, get } from './store.js';
 import { esc, money, moneyHTML, keepCaretVisible, openSheet, confirmSheet, toast, emptyState, startOfDay, startOfMonth, addMonths, DAY, sameDay, fmtTime, fmtDate, fmtDayLong,
   relDay, relTime, monthName, toDateInput, toTimeInput, fromInputs, debounce, $, $$ } from './ui.js';
 import { plan, fijoEstado, anualEstado, movSheet } from './finanzas.js';
+import { comoVoy } from './resumen.js';
 import { notifState, askNotifications } from './notify.js';
-import { grupos, grupoDe, gtag, autoGrupo, hashGrupo, grupoChips, bindGrupoChips, pickGrupo, gruposSheet } from './grupos.js';
+import { grupos, grupoDe, gtag, autoGrupo, hashGrupo, grupoChips, bindGrupoChips, pickGrupo, gruposSheet, grupoNota, grupoReunion } from './grupos.js';
 
 // ====================== Lógica ======================
 const activas = () => store.data.reuniones.filter((r) => r.estado !== 'cancelada' && !r.oculta);
@@ -58,7 +59,7 @@ function meetRow(r, { showDay = false } = {}) {
   return `<button class="row meet ${r.estado === 'cancelada' ? 'cancel' : ''}" data-reu="${esc(r.id)}">
     <span class="time-col">${fmtTime(r.inicio)}<small>${r.fin ? fmtTime(r.fin) : ''}</small></span>
     <span class="grow"><span class="title">${esc(r.titulo)}</span>
-      <span class="sub">${r.estado === 'cancelada' ? '<span class="tag">Cancelada</span> ' : ''}${conf.length ? '<span class="tag bad">⚠ Cruce</span> ' : ''}${[showDay ? relDay(r.inicio) : '', r.miEstado === 'ORGANIZER' ? '👑 Tú organizas' : '', r.meet ? '🎥 Meet' : '', esc(r.lugar || '')].filter(Boolean).join(' · ')}</span></span>
+      <span class="sub">${grupoReunion(r) ? gtag(grupoReunion(r)) + ' ' : ''}${r.estado === 'cancelada' ? '<span class="tag">Cancelada</span> ' : ''}${conf.length ? '<span class="tag bad">⚠ Cruce</span> ' : ''}${[showDay ? relDay(r.inicio) : '', r.miEstado === 'ORGANIZER' ? '👑 Tú organizas' : '', r.meet ? '🎥 Meet' : '', esc(r.lugar || '')].filter(Boolean).join(' · ')}</span></span>
     ${r.meet && r.estado !== 'cancelada' && r.fin > Date.now() && r.inicio - Date.now() < 36e5 ? `<a class="btn sm primary" href="${esc(r.meet)}" target="_blank" rel="noopener" data-stop>Unirse</a>` : ''}</button>`;
 }
 function taskRow(t) {
@@ -100,7 +101,7 @@ function bindQuick(root) {
     const grupoFinal = (texto) => {
       const h = hashGrupo(texto);
       const ex = extra(); const reu = ex.reunionId && get('reuniones', ex.reunionId);
-      return { texto: h.texto, grupo: h.grupo || f.dataset.grp || autoGrupo(h.texto, reu?.titulo) };
+      return { texto: h.texto, grupo: h.grupo || f.dataset.grp || autoGrupo(h.texto) || (reu ? grupoReunion(reu) : '') };
     };
     i.oninput = () => {
       const g = grupoFinal(i.value); const p = parseQuick(g.texto);
@@ -141,7 +142,7 @@ export function viewHoy(main) {
     const days = Math.round((startOfDay(dd.vence) - startOfDay()) / DAY);
     pagos.push({ n: `Deuda con ${dd.persona}`, v: sal, e: { st: days < 0 ? 'vencido' : 'pronto', label: days < 0 ? `venció hace ${-days} d` : days === 0 ? 'vence hoy' : `vence en ${days} d` } });
   });
-  const p = plan();
+  const cv = comoVoy();
   const ns = notifState();
   const conf = next ? conflictos(next) : [];
   const live = next && next.inicio <= now;
@@ -157,8 +158,8 @@ export function viewHoy(main) {
       <div class="btn-row">${next.meet ? `<a class="btn" href="${esc(next.meet)}" target="_blank" rel="noopener">🎥 Unirse</a>` : ''}<button class="btn ghost" data-reu="${esc(next.id)}">Ver detalles</button></div>
     </section>` : `<section class="card" style="display:grid;place-items:center;text-align:center"><div><div style="font-size:2rem">🌤️</div><strong>Sin reuniones próximas</strong><p class="small muted" style="margin:4px 0 0">Las invitaciones de tu correo aparecerán aquí solas.</p></div></section>`}
     <a class="card kpi" href="#/fin" style="text-decoration:none;color:inherit">
-      <div class="lbl">💰 Te queda para gastar este mes</div><div class="val num ${p.restante < 0 ? 'neg' : ''}">${moneyHTML(p.restante)}</div>
-      <div class="bar ${p.restante < 0 ? 'over' : ''}"><i style="width:${p.disponible > 0 ? Math.min(100, (p.variable / p.disponible) * 100) : 100}%"></i></div>
+      <div class="lbl">💰 Tienes en tus cuentas</div><div class="val num">${moneyHTML(cv.tot.total)}</div>
+      ${cv.est.chip ? `<span class="tag ${cv.est.k === 'ok' ? 'ok' : cv.est.k === 'bad' ? 'bad' : 'amber'}" style="margin-top:6px">${cv.est.k === 'ok' ? '✓ ' : '⚠ '}${cv.est.chip}</span>` : ''}
       ${pagos.length ? `<p class="small" style="margin:10px 0 0">${pagos.slice(0, 3).map((x) => `<span class="tag ${x.e.st === 'vencido' ? 'bad' : 'warn'}">${esc(x.n)} · ${x.e.label}</span>`).join(' ')}</p>` : '<p class="small muted" style="margin:10px 0 0">✓ Sin pagos por vencer</p>'}
     </a>
   </div>
@@ -177,19 +178,23 @@ export function viewHoy(main) {
 }
 
 // ====================== Vista: Calendario ======================
-const cal = { month: startOfMonth(), sel: startOfDay() };
+const cal = { month: startOfMonth(), sel: startOfDay(), grupo: '' };
+const enGrupoCal = (k, g) => !cal.grupo || (cal.grupo === '__none' ? !g : g === cal.grupo);
 export function viewCalendario(main) {
   const first = new Date(cal.month); const startDow = (first.getDay() + 6) % 7; // lunes primero
   const gridStart = new Date(first.getFullYear(), first.getMonth(), 1 - startDow).getTime();
   const days = Array.from({ length: 42 }, (_, i) => new Date(first.getFullYear(), first.getMonth(), 1 - startDow + i).getTime());
-  const reus = activas(); const tareas = store.data.tareas.filter((t) => t.vence && !t.hecha);
+  const reus = activas().filter((r) => enGrupoCal('r', grupoReunion(r))); const tareas = store.data.tareas.filter((t) => t.vence && !t.hecha && enGrupoCal('t', grupoDe(t.lista)?.nombre || ''));
   const fijosDue = (d) => store.data.fijos.filter((f) => f.activo !== false && fijoEstado(f, startOfMonth(d)).due === d && !['pagado', 'omitido'].includes(fijoEstado(f, startOfMonth(d)).st));
-  const selR = store.data.reuniones.filter((r) => sameDay(r.inicio, cal.sel) && !r.oculta).sort((a, b) => a.inicio - b.inicio);
-  const selT = store.data.tareas.filter((t) => t.vence && sameDay(t.vence, cal.sel));
+  const selR = store.data.reuniones.filter((r) => sameDay(r.inicio, cal.sel) && !r.oculta && enGrupoCal('r', grupoReunion(r))).sort((a, b) => a.inicio - b.inicio);
+  const selT = store.data.tareas.filter((t) => t.vence && sameDay(t.vence, cal.sel) && enGrupoCal('t', grupoDe(t.lista)?.nombre || ''));
   const selF = fijosDue(cal.sel);
   const upcoming = reus.filter((r) => r.inicio > Date.now()).sort((a, b) => a.inicio - b.inicio).slice(0, 5);
   main.innerHTML = `
   <div class="page-head"><div><h1>Calendario</h1><p>Reuniones de tu correo, tareas y pagos.</p></div></div>
+  <div class="chips" style="margin-bottom:10px"><button class="chip" data-cg="" aria-pressed="${!cal.grupo}">Todos</button>
+    ${grupos().map((g) => `<button class="chip" data-cg="${esc(g.nombre)}" aria-pressed="${cal.grupo === g.nombre}"><i class="gdot" style="background:${g.color}"></i>${esc(g.nombre)}</button>`).join('')}
+    <button class="chip" data-cg="__none" aria-pressed="${cal.grupo === '__none'}">Sin grupo</button></div>
   <div class="grid cols-2" style="align-items:start">
     <section class="cal" aria-label="Calendario mensual">
       <div class="cal-head"><button class="icon-btn" data-cm="-1" aria-label="Mes anterior"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
@@ -215,6 +220,7 @@ export function viewCalendario(main) {
     </section>
   </div>`;
   $$('[data-cm]', main).forEach((b) => b.onclick = () => { cal.month = addMonths(cal.month, +b.dataset.cm); viewCalendario(main); });
+  $$('[data-cg]', main).forEach((b) => b.onclick = () => { cal.grupo = b.dataset.cg; viewCalendario(main); });
   $$('[data-day]', main).forEach((b) => b.onclick = () => { cal.sel = +b.dataset.day; if (startOfMonth(cal.sel) !== cal.month) cal.month = startOfMonth(cal.sel); viewCalendario(main); });
   $('[data-today]', main)?.addEventListener('click', () => { cal.month = startOfMonth(); cal.sel = startOfDay(); viewCalendario(main); });
   $('[data-newmeet]', main).onclick = () => reunionEdit(null, cal.sel);
@@ -243,6 +249,7 @@ export function reunionSheet(r) {
             ${r.meet ? `<a class="btn primary" href="${esc(r.meet)}" target="_blank" rel="noopener">🎥 Unirse a Meet</a>` : ''}
             ${r.lugar ? `<a class="btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.lugar)}" target="_blank" rel="noopener">📍 ${esc(r.lugar)}</a>` : ''}
           </div>
+          <p style="margin:0 0 10px"><button type="button" class="chip qa-g" data-rgrp>${grupoReunion(r) ? gtag(grupoReunion(r)) + (r.grupo === undefined ? ' <span class="faint small">auto</span>' : '') : '📁 Sin grupo'} ▾</button></p>
           ${r.organizador ? `<p class="small" style="margin:0 0 6px"><span class="muted">Organiza:</span> ${esc(titleCaseName(r.organizador))}</p>` : ''}
           ${r.miEstado && r.miEstado !== 'ORGANIZER' ? `<p class="small" style="margin:0 0 6px"><span class="muted">Tu respuesta:</span> ${respIcon[r.miEstado] || ''} ${respTxt[r.miEstado] || r.miEstado}</p>` : ''}
           ${r.descripcion ? `<p style="white-space:pre-wrap;background:var(--surface-2);padding:12px;border-radius:12px;margin:10px 0">${esc(r.descripcion)}</p>` : ''}
@@ -264,7 +271,8 @@ export function reunionSheet(r) {
         $('#rNotas', el).oninput = (e) => { $('#rSaved', el).textContent = 'Guardando…'; save(e.target.value); };
         $('#rAviso', el).onchange = (e) => { const aviso = +e.target.value; update('reuniones', r.id, { aviso, remindAt: remindAtReunion({ ...r, aviso }) }); toast('Aviso actualizado'); };
         $('[data-edit]', el)?.addEventListener('click', () => { api.close(); reunionEdit(r); });
-        $('[data-gonote]', el)?.addEventListener('click', () => { api.close(); setTimeout(() => notaSheet(get('notas', r.notaId)), 50); });
+        $('[data-rgrp]', el)?.addEventListener('click', async () => { const g = await pickGrupo(grupoReunion(r)); if (g !== null) { update('reuniones', r.id, { grupo: g }); toast(g ? `Reunión en ${g}` : 'Reunión sin grupo'); } });
+        $('[data-gonote]', el)?.addEventListener('click', () => { api.close(); setTimeout(() => notaSheet(get('notas', r.notaId), { foco: { k: 'r', id: r.id } }), 50); });
         $('[data-del]', el).onclick = () => {
           api.close();
           if (esExterna(r)) { update('reuniones', r.id, { oculta: true, remindAt: DEL }); toast('Reunión eliminada', { action: 'Deshacer', onAction: () => update('reuniones', r.id, { oculta: DEL, remindAt: remindAtReunion(r) }) }); }
@@ -278,7 +286,7 @@ export function reunionSheet(r) {
         bindRows($('#rcl', el));
       };
       render();
-      off = store.on((c) => c === 'tareas' && renderCl());
+      off = store.on((c) => { if (c === 'tareas') renderCl(); if (c === 'reuniones' && !el.contains(document.activeElement)) render(); });
     },
     onClose() { off?.(); }
   });
@@ -289,6 +297,7 @@ export function reunionEdit(r, day, opts = {}) {
   openSheet({
     title: isNew ? 'Nueva reunión' : 'Editar reunión',
     body: `<div class="field"><label for="t">Título</label><input class="input" id="t" value="${esc(r.titulo)}" ${isNew ? 'autofocus' : ''}></div>
+      <div class="field"><span class="lbl-t">Grupo</span>${grupoChips(isNew ? (opts.grupo || '') : grupoReunion(r), { name: 'rg' })}</div>
       <div class="field"><label for="d">Fecha</label><input class="input" type="date" id="d" value="${toDateInput(r.inicio)}"></div>
       <div class="two"><div class="field"><label for="hi">Inicio</label><input class="input" type="time" id="hi" value="${toTimeInput(r.inicio)}"></div>
         <div class="field"><label for="hf">Fin</label><input class="input" type="time" id="hf" value="${toTimeInput(r.fin)}"></div></div>
@@ -299,8 +308,21 @@ export function reunionEdit(r, day, opts = {}) {
       ${!isNew && esExterna(r) ? '<p class="hint">Esta reunión vino de tu correo o tu Google Calendar. Tus cambios se conservan aunque el organizador actualice la invitación.</p>' : ''}`,
     foot: `<button class="btn" data-close>Cancelar</button><button class="btn primary" data-save>Guardar</button>`,
     onMount(el, api) {
+      let grupoSel = isNew ? (opts.grupo || '') : grupoReunion(r);
+      bindGrupoChips(el, 'rg', (g) => (grupoSel = g));
+      if (isNew) $('#t', el).addEventListener('blur', () => { const g = autoGrupo($('#t', el).value); if (g && !grupoSel) { grupoSel = g; $$('[data-rg]', el).forEach((x) => x.setAttribute('aria-pressed', x.dataset.rg === g)); } });
+      // La hora de fin siempre queda 1 hora después del inicio cuando cambias el inicio, y nunca antes del inicio
+      const hi = $('#hi', el), hf = $('#hf', el);
+      const toMin = (v) => { const [h, m] = (v || '0:0').split(':').map(Number); return h * 60 + m; };
+      const fromMin = (n) => { n = Math.max(0, Math.min(23 * 60 + 59, n)); return String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0'); };
+      const syncFin = () => { hf.min = hi.value; };
+      hi.addEventListener('change', () => { hf.value = fromMin(toMin(hi.value) + 60); syncFin(); });
+      hi.addEventListener('input', () => { if (hi.value) { hf.value = fromMin(toMin(hi.value) + 60); syncFin(); } });
+      hf.addEventListener('change', () => { if (toMin(hf.value) <= toMin(hi.value)) { hf.value = fromMin(toMin(hi.value) + 60); toast('La hora de fin debe ser después del inicio'); } });
+      syncFin();
       $('[data-save]', el).onclick = () => {
         const d = $('#d', el).value; const rec = { titulo: $('#t', el).value.trim(), inicio: fromInputs(d, $('#hi', el).value), fin: fromInputs(d, $('#hf', el).value), lugar: $('#l', el).value.trim(), meet: $('#m', el).value.trim(), descripcion: $('#ds', el).value.trim() };
+        rec.grupo = grupoSel || '';
         if (!isNew) { rec.estado = $('#cx', el).checked ? 'cancelada' : 'confirmada'; if (esExterna(r)) rec.editadoManual = true; }
         if (!rec.inicio) return toast('Elige la fecha');
         if (!rec.titulo) return toast('Escribe un título');
@@ -398,7 +420,7 @@ export function tareaSheet(t, preset = {}) {
     foot: `${isNew ? '' : `<button class="btn danger" data-del aria-label="Eliminar">🗑</button><button class="btn" data-done>${t.hecha ? '↩ Pendiente' : '✓ Hecha'}</button>`}<button class="btn primary" data-save>Guardar</button>`,
     onMount(el, api) {
       $('[data-done]', el)?.addEventListener('click', () => { api.close(); toggleTask(get('tareas', t.id) || t, !t.hecha); });
-      $('[data-gonote]', el)?.addEventListener('click', () => { api.close(); setTimeout(() => notaSheet(get('notas', t.notaId)), 50); });
+      $('[data-gonote]', el)?.addEventListener('click', () => { api.close(); setTimeout(() => notaSheet(get('notas', t.notaId), { foco: { k: 't', id: t.id } }), 50); });
       let grupoSel = grupoDe(t.lista)?.nombre || '';
       bindGrupoChips(el, 'tg', (g) => (grupoSel = g));
       if (isNew && !grupoSel) $('#tt', el).addEventListener('blur', () => { const g = autoGrupo($('#tt', el).value); if (g && !grupoSel) { grupoSel = g; $$('[data-tg]', el).forEach((x) => x.setAttribute('aria-pressed', x.dataset.tg === g)); } });
@@ -417,23 +439,44 @@ export function tareaSheet(t, preset = {}) {
 }
 
 // ====================== Vista: Notas ======================
-const nv = { q: '' };
+const nv = { q: '', grupo: '', modo: localStorage.getItem('mipanel:notasModo') || 'grupo' };
+const creadaN = (n) => n.creado || n.editado || 0;
 export function viewNotas(main) {
   const q = nv.q.toLowerCase();
-  const notas = store.data.notas.filter((n) => !q || `${n.titulo} ${notePreview(n)}`.toLowerCase().includes(q)).sort((a, b) => (b.editado || 0) - (a.editado || 0));
-  const fij = notas.filter((n) => n.fijada), rest = notas.filter((n) => !n.fijada);
-  const card = (n) => `<button class="note" data-c="${esc(n.color || '')}" data-note="${esc(n.id)}">${n.titulo ? `<h3>${n.fijada ? '📌 ' : ''}${esc(n.titulo)}</h3>` : ''}<p>${esc(notePreview(n))}</p>
-    <span class="small faint" style="display:block;margin-top:8px">${relDay(n.editado || n.creado || Date.now())}</span></button>`;
+  let notas = store.data.notas.filter((n) => !q || `${n.titulo} ${notePreview(n)}`.toLowerCase().includes(q)).sort((a, b) => creadaN(b) - creadaN(a));
+  if (nv.grupo === '__none') notas = notas.filter((n) => !grupoNota(n)); else if (nv.grupo) notas = notas.filter((n) => grupoNota(n) === nv.grupo);
+  const card = (n, conGrupo = true) => { const g = grupoNota(n); return `<button class="note" data-c="${esc(n.color || '')}" data-note="${esc(n.id)}">${n.titulo ? `<h3>${n.fijada ? '📌 ' : ''}${esc(n.titulo)}</h3>` : ''}<p>${esc(notePreview(n))}</p>
+    <span class="small faint note-meta">${conGrupo && g ? gtag(g) + ' ' : ''}Creada ${relDay(creadaN(n) || Date.now()).toLowerCase()}${n.editado && n.creado && n.editado - n.creado > 6e4 ? ' · editada ' + relDay(n.editado).toLowerCase() : ''}</span></button>`; };
+  const cuenta = (k) => store.data.notas.filter((n) => (k === '__none' ? !grupoNota(n) : grupoNota(n) === k)).length;
+  let body;
+  if (!notas.length) body = emptyState('📝', q || nv.grupo ? 'Sin resultados' : 'Sin notas todavía', q ? 'Prueba otra palabra.' : nv.grupo ? 'No hay notas en este grupo.' : 'Toca + para escribir tu primera nota. Se guarda sola mientras escribes.');
+  else if (nv.modo === 'grupo' && !nv.grupo && !q) {
+    const fij = notas.filter((n) => n.fijada);
+    const secs = [...grupos().map((g) => ({ k: g.nombre, g })), { k: '__none', g: null }].map((x) => ({ ...x, items: notas.filter((n) => !n.fijada && (x.k === '__none' ? !grupoNota(n) : grupoNota(n) === x.k)) })).filter((x) => x.items.length);
+    body = `${fij.length ? `<p class="small muted" style="font-weight:700;margin:0 2px 8px">📌 Fijadas</p><div class="notes-grid">${fij.map((n) => card(n)).join('')}</div>` : ''}
+      ${secs.map(({ k, g, items }) => `<section class="gsec" style="--gc:${g?.color || 'var(--line)'}"><h2 class="gsec-t"><i class="gdot big" style="background:${g?.color || 'transparent'};${g ? '' : 'border:2px dashed var(--text-3)'}"></i>${g ? esc(g.nombre) : 'Sin grupo'} <span class="gcount">${items.length}</span></h2>
+        <div class="notes-grid">${items.map((n) => card(n, false)).join('')}</div></section>`).join('')}`;
+  } else {
+    const fij = notas.filter((n) => n.fijada), rest = notas.filter((n) => !n.fijada);
+    body = `${fij.length ? `<p class="small muted" style="font-weight:700;margin:0 2px 8px">📌 Fijadas</p><div class="notes-grid">${fij.map((n) => card(n)).join('')}</div>` : ''}
+      ${rest.length ? `${fij.length ? '<p class="small muted" style="font-weight:700;margin:8px 2px">Otras</p>' : ''}<div class="notes-grid">${rest.map((n) => card(n)).join('')}</div>` : ''}`;
+  }
   main.innerHTML = `
-  <div class="page-head"><div><h1>Notas</h1></div></div>
-  <div class="search-box" style="margin-bottom:14px"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  <div class="page-head"><div><h1>Notas</h1><p>Ordenadas por fecha de creación</p></div>
+    ${!nv.grupo ? `<div class="seg" role="group" aria-label="Agrupar" style="min-width:210px"><button data-nmodo="grupo" aria-pressed="${nv.modo === 'grupo'}">Por grupo</button><button data-nmodo="fecha" aria-pressed="${nv.modo === 'fecha'}">Por fecha</button></div>` : ''}</div>
+  <div class="search-box" style="margin-bottom:10px"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input class="input" id="noteQ" type="search" placeholder="Buscar en notas…" value="${esc(nv.q)}" aria-label="Buscar notas"></div>
-  ${notas.length ? `${fij.length ? `<p class="small muted" style="font-weight:700;margin:0 2px 8px">📌 Fijadas</p><div class="notes-grid">${fij.map(card).join('')}</div>` : ''}
-    ${rest.length ? `${fij.length ? '<p class="small muted" style="font-weight:700;margin:8px 2px">Otras</p>' : ''}<div class="notes-grid">${rest.map(card).join('')}</div>` : ''}`
-    : emptyState('📝', q ? 'Sin resultados' : 'Sin notas todavía', q ? 'Prueba otra palabra.' : 'Toca + para escribir tu primera nota. Se guarda sola mientras escribes.')}`;
+  <div class="chips" style="margin-bottom:8px"><button class="chip" data-ng="" aria-pressed="${!nv.grupo}">Todas</button>
+    ${grupos().map((g) => `<button class="chip" data-ng="${esc(g.nombre)}" aria-pressed="${nv.grupo === g.nombre}"><i class="gdot" style="background:${g.color}"></i>${esc(g.nombre)}${cuenta(g.nombre) ? ` <span class="faint">${cuenta(g.nombre)}</span>` : ''}</button>`).join('')}
+    ${cuenta('__none') ? `<button class="chip" data-ng="__none" aria-pressed="${nv.grupo === '__none'}">Sin grupo <span class="faint">${cuenta('__none')}</span></button>` : ''}
+    <button class="chip" data-editg aria-label="Editar grupos">✏️</button></div>
+  ${body}`;
   const qi = $('#noteQ', main);
   qi.oninput = () => { nv.q = qi.value; clearTimeout(qi._t); qi._t = setTimeout(() => viewNotas(main), 200); };
   $$('[data-note]', main).forEach((b) => b.onclick = () => notaSheet(get('notas', b.dataset.note)));
+  $$('[data-ng]', main).forEach((b) => b.onclick = () => { nv.grupo = b.dataset.ng; viewNotas(main); });
+  $$('[data-nmodo]', main).forEach((b) => b.onclick = () => { nv.modo = b.dataset.nmodo; localStorage.setItem('mipanel:notasModo', nv.modo); viewNotas(main); });
+  $('[data-editg]', main).onclick = () => gruposSheet();
 }
 
 // ====================== Notas con formato + elementos incrustados ======================
@@ -535,7 +578,7 @@ function linkSheet({ texto = '', url = '' }) {
   });
 }
 
-export function notaSheet(n) {
+export function notaSheet(n, opts = {}) {
   let flush, deleted = false, off, offSel;
   let id = n?.id;
   const d = n ? { ...n } : { titulo: '', contenido: '', color: '', fijada: false };
@@ -548,6 +591,7 @@ export function notaSheet(n) {
   openSheet({
     title: n ? 'Nota' : 'Nueva nota', label: 'Editor de nota',
     body: `<input class="input" id="nt" placeholder="Título" value="${esc(d.titulo)}" style="font-weight:800;font-size:1.25rem;border:0;padding-left:0;box-shadow:none" aria-label="Título">
+      <button type="button" class="chip qa-g" id="ngrp" style="margin:0 0 6px"></button>
       <div class="ned" id="ned" aria-label="Contenido de la nota"></div>
       <p class="small faint" id="nsum" style="margin:6px 0 0"></p>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px">
@@ -572,7 +616,10 @@ export function notaSheet(n) {
     onMount(el, api) {
       const ned = $('#ned', el);
       const status = (t) => { const s = $('#ns', el); if (s) s.textContent = t; };
-      const ensureId = () => { if (!id) { d.titulo = $('#nt', el).value; id = add('notas', { titulo: d.titulo, contenido: '', formato: 'html', color: d.color, fijada: d.fijada, editado: Date.now() }); } return id; };
+      const ensureId = () => { if (!id) { d.titulo = $('#nt', el).value; id = add('notas', { titulo: d.titulo, contenido: '', formato: 'html', color: d.color, fijada: d.fijada, editado: Date.now(), ...(d.grupo !== undefined ? { grupo: d.grupo } : {}) }); } return id; };
+      const grpLbl = () => { const g = grupoNota({ ...d, titulo: $('#nt', el).value }); $('#ngrp', el).innerHTML = g ? gtag(g) + (d.grupo === undefined ? ' <span class="faint small">auto</span>' : '') + ' ▾' : '📁 Sin grupo ▾'; };
+      grpLbl(); $('#nt', el).addEventListener('change', grpLbl);
+      $('#ngrp', el).onclick = async () => { const g = await pickGrupo(grupoNota({ ...d, titulo: $('#nt', el).value })); if (g === null) return; d.grupo = g; grpLbl(); save(); };
       const syncTexts = () => $$('.nt-rich', ned).forEach((r) => { const b = blocks[+r.dataset.i]; if (b) b.text = r.innerHTML; });
       const save = () => {
         if (deleted) return;
@@ -580,7 +627,7 @@ export function notaSheet(n) {
         d.titulo = $('#nt', el).value;
         const contenido = serialize(blocks);
         if (!id && !d.titulo.trim() && !contenido.trim()) return;
-        const rec = { titulo: d.titulo, contenido, formato: 'html', color: d.color, fijada: d.fijada, editado: Date.now() };
+        const rec = { titulo: d.titulo, contenido, formato: 'html', color: d.color, fijada: d.fijada, editado: Date.now(), ...(d.grupo !== undefined ? { grupo: d.grupo } : {}) };
         if (!id) id = add('notas', rec); else update('notas', id, rec);
         status('✓ Guardado');
       };
@@ -809,7 +856,7 @@ export function notaSheet(n) {
         const p = final ? parseQuick(h.texto) : { texto: txt, vence: null };
         const rec = { texto: p.texto || txt };
         const cur = b.id && get('tareas', b.id);
-        const g = h.grupo || (!cur?.lista && final ? autoGrupo(p.texto, d.titulo, htmlToText(blocks.filter((x) => x.k === 'x').map((x) => x.text).join(' ')).slice(0, 400)) : '');
+        const g = h.grupo || (!cur?.lista && final ? (autoGrupo(p.texto) || grupoNota({ ...d, titulo: $('#nt', el).value, contenido: serialize(blocks) })) : '');
         if (g) rec.lista = g;
         if (p.vence) { rec.vence = p.vence; rec.remindAt = remindAtTarea({ vence: p.vence, hecha: false }); }
         if (!b.id) {
@@ -959,6 +1006,12 @@ export function notaSheet(n) {
       });
       document.execCommand('defaultParagraphSeparator', false, 'div');
       renderAll(n ? null : { i: 0 });
+      if (opts.foco) setTimeout(() => { // ir al lugar exacto de la nota donde está la tarea o reunión
+        const i = blocks.findIndex((b) => b.k === opts.foco.k && b.id === opts.foco.id);
+        const target = i >= 0 && ned.querySelector(`[data-i="${i}"]`);
+        if (target) { target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); target.classList.add('nt-flash'); setTimeout(() => target.classList.remove('nt-flash'), 2400); }
+        else toast('Ya no está dentro del texto de la nota');
+      }, 120);
       off = store.on((c) => { if (['tareas', 'reuniones', 'movimientos'].includes(c)) refreshEmbeds(); });
       window.visualViewport?.addEventListener('resize', follow);
       flush = () => {

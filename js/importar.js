@@ -148,3 +148,140 @@ export function exportar(kind) {
     dl(`movimientos-${d}.csv`, '﻿' + rows.map((r) => r.map(q).join(';')).join('\r\n'), 'text/csv');
   }
 }
+
+// =====================================================================
+// Exportar agenda (notas, tareas, reuniones) para leer con una IA
+// =====================================================================
+const iso = (t) => (t ? new Date(t).toISOString() : '');
+const legible = (t) => (t ? new Date(t).toLocaleString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
+const fecha2 = (t) => (t ? `${legible(t)} (${iso(t)})` : '—');
+
+/** Convierte el HTML de una nota a Markdown, reemplazando tareas/reuniones incrustadas por su referencia */
+function notaAMarkdown(n, refs) {
+  const parts = String(n.contenido || '').split('\n');
+  const html = n.formato === 'html';
+  const out = [];
+  const md = (h) => {
+    const t = document.createElement('template'); t.innerHTML = h;
+    const w = (node, ctx = {}) => {
+      let s = '';
+      for (const c of node.childNodes) {
+        if (c.nodeType === 3) { s += c.textContent.replace(/​/g, ''); continue; }
+        if (c.nodeType !== 1) continue;
+        const tg = c.tagName; const inner = () => w(c, ctx);
+        if (tg === 'H2') s += `\n#### ${inner().trim()}\n`;
+        else if (tg === 'H3') s += `\n##### ${inner().trim()}\n`;
+        else if (tg === 'B' || tg === 'STRONG') s += `**${inner()}**`;
+        else if (tg === 'I' || tg === 'EM') s += `*${inner()}*`;
+        else if (tg === 'MARK') s += `==${inner()}== (resaltado)`;
+        else if (tg === 'A') s += `[${inner()}](${c.getAttribute('href')})`;
+        else if (tg === 'BR') s += '\n';
+        else if (tg === 'LI') s += `\n- ${inner().trim()}`;
+        else if (tg === 'UL' || tg === 'OL') s += inner() + '\n';
+        else if (tg === 'TABLE') {
+          const rows = [...c.querySelectorAll('tr')].map((tr) => [...tr.children].map((td) => w(td).replace(/\n/g, ' ').replace(/\|/g, '/').trim()));
+          if (rows.length) { const cols = Math.max(...rows.map((r) => r.length)); const pad = (r) => [...r, ...Array(cols - r.length).fill('')];
+            s += '\n\n| ' + pad(rows[0]).join(' | ') + ' |\n|' + ' --- |'.repeat(cols) + '\n' + rows.slice(1).map((r) => '| ' + pad(r).join(' | ') + ' |').join('\n') + '\n\n'; }
+        } else if (tg === 'DIV' || tg === 'P') s += inner() + '\n';
+        else s += inner();
+      }
+      return s;
+    };
+    return w(t.content);
+  };
+  let buf = [];
+  const flush = () => { if (buf.length) { out.push(html ? md(buf.join('')) : buf.join('\n')); buf = []; } };
+  for (const line of parts) {
+    const m = line.match(/^⟦(t|r|m):([^⟧]+)⟧$/);
+    if (!m) { buf.push(line); continue; }
+    flush();
+    out.push('\n' + (refs[m[1]]?.(m[2]) || `[elemento ${m[1]}:${m[2]} eliminado]`) + '\n');
+  }
+  flush();
+  return out.join('').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+export async function exportarAgendaIA(kind = 'md') {
+  const { grupos, grupoNota, grupoReunion, grupoDe } = await import('./grupos.js');
+  const D = store.data; const gById = (n) => grupoDe(n)?.nombre || '';
+  const T = (id) => D.tareas.find((x) => x.id === id), R = (id) => D.reuniones.find((x) => x.id === id), N = (id) => D.notas.find((x) => x.id === id);
+  const estadoT = (t) => (t.hecha ? `hecha${t.hechaEn ? ' el ' + legible(t.hechaEn) : ''}` : t.vence && t.vence < Date.now() ? 'pendiente (vencida)' : 'pendiente');
+  const resp = { ACCEPTED: 'aceptó', DECLINED: 'rechazó', TENTATIVE: 'tal vez', 'NEEDS-ACTION': 'sin responder', ORGANIZER: 'organizador' };
+  const refs = {
+    t: (id) => { const t = T(id); return t ? `[TAREA tarea:${id}] ${t.hecha ? '☑' : '☐'} ${t.texto}${t.vence ? ' — vence ' + legible(t.vence) : ''}${t.lista ? ' — grupo ' + t.lista : ''} (${estadoT(t)})` : null; },
+    r: (id) => { const r = R(id); return r ? `[REUNIÓN reunion:${id}] ${r.titulo} — ${legible(r.inicio)}${r.lugar ? ' — ' + r.lugar : ''}` : null; },
+    m: (id) => { const m = D.movimientos.find((x) => x.id === id); return m ? `[MOVIMIENTO ${id}] ${m.tipo} ${m.monto} ${m.concepto}` : null; }
+  };
+  const stamp = new Date().toISOString().slice(0, 10);
+  const dl = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500); };
+
+  const notas = D.notas.slice().sort((a, b) => (a.creado || 0) - (b.creado || 0));
+  const tareas = D.tareas.slice().sort((a, b) => (a.creado || 0) - (b.creado || 0));
+  const reuniones = D.reuniones.slice().sort((a, b) => (a.inicio || 0) - (b.inicio || 0));
+
+  if (kind === 'json') {
+    const data = {
+      _descripcion: 'Exportación de Mi Panel (agenda). Las relaciones usan IDs: tarea.notaId → nota.id, tarea.reunionId → reunion.id, reunion.notaId → nota.id. En nota.contenido las líneas ⟦t:ID⟧ / ⟦r:ID⟧ son tareas/reuniones incrustadas en ese punto del texto. Fechas en milisegundos (campos *_iso en ISO 8601, zona America/Bogota UTC-5). grupoEfectivo = grupo elegido o detectado automáticamente por el título.',
+      generado: new Date().toISOString(), usuario: store.user?.email || '',
+      grupos: grupos(),
+      notas: notas.map((n) => ({ ...n, creado_iso: iso(n.creado), editado_iso: iso(n.editado), grupoEfectivo: grupoNota(n), grupoAutomatico: n.grupo === undefined, contenidoMarkdown: notaAMarkdown(n, refs),
+        tareasIncrustadas: D.tareas.filter((t) => t.notaId === n.id).map((t) => t.id), reunionesIncrustadas: D.reuniones.filter((r) => r.notaId === n.id).map((r) => r.id) })),
+      tareas: tareas.map((t) => ({ ...t, creado_iso: iso(t.creado), vence_iso: iso(t.vence), hechaEn_iso: iso(t.hechaEn), remindAt_iso: iso(t.remindAt), grupoEfectivo: gById(t.lista), estadoTexto: estadoT(t),
+        notaTitulo: t.notaId ? N(t.notaId)?.titulo || '(nota eliminada)' : null, reunionTitulo: t.reunionId ? R(t.reunionId)?.titulo || '(reunión eliminada)' : null })),
+      reuniones: reuniones.map((r) => ({ ...r, inicio_iso: iso(r.inicio), fin_iso: iso(r.fin), creado_iso: iso(r.creado), grupoEfectivo: grupoReunion(r), grupoAutomatico: r.grupo === undefined,
+        pendientes: D.tareas.filter((t) => t.reunionId === r.id).map((t) => ({ id: t.id, texto: t.texto, hecha: !!t.hecha })), notaTitulo: r.notaId ? N(r.notaId)?.titulo || '(nota eliminada)' : null }))
+    };
+    dl(`mi-panel-agenda-${stamp}.json`, JSON.stringify(data, null, 2), 'application/json');
+    return;
+  }
+
+  const L = [];
+  L.push(`# Mi Panel — exportación de la agenda`, '', `Generado: ${legible(Date.now())} · Usuario: ${store.user?.email || 'local'} · Zona horaria: America/Bogota (UTC-5)`, '',
+    '> Cómo leer este archivo: contiene TODAS las notas, tareas y reuniones con sus datos y relaciones. Cada elemento tiene un ID entre corchetes',
+    '> (ej. `[tarea:abc123]`). Las relaciones se indican con esos IDs: una tarea puede pertenecer a una nota y/o a una reunión; una reunión puede estar',
+    '> dentro de una nota. Dentro del contenido de cada nota, las líneas que empiezan con [TAREA …] o [REUNIÓN …] están incrustadas en ese punto exacto del texto.',
+    '> "Grupo (auto)" significa que la app lo detectó por el título; "Grupo" a secas es el que el usuario eligió.', '');
+  L.push(`## Resumen`, '', `- Notas: ${notas.length}`, `- Tareas: ${tareas.length} (${tareas.filter((t) => !t.hecha).length} pendientes, ${tareas.filter((t) => !t.hecha && t.vence && t.vence < Date.now()).length} vencidas)`,
+    `- Reuniones: ${reuniones.length} (${reuniones.filter((r) => r.inicio > Date.now() && r.estado !== 'cancelada').length} próximas)`, '');
+  L.push(`## Grupos`, '', ...grupos().map((g) => `- **${g.nombre}** — ${tareas.filter((t) => gById(t.lista) === g.nombre).length} tareas, ${notas.filter((n) => grupoNota(n) === g.nombre).length} notas, ${reuniones.filter((r) => grupoReunion(r) === g.nombre).length} reuniones`), '');
+
+  L.push(`## Notas (${notas.length})`, '');
+  for (const n of notas) {
+    const g = grupoNota(n);
+    L.push(`### [nota:${n.id}] ${n.titulo || '(sin título)'}`, '',
+      `- Grupo${n.grupo === undefined && g ? ' (auto)' : ''}: ${g || 'sin grupo'}`, `- Creada: ${fecha2(n.creado)}`, `- Última edición: ${fecha2(n.editado)}`,
+      `- Fijada: ${n.fijada ? 'sí' : 'no'} · Color: ${n.color || 'ninguno'}`);
+    const ti = D.tareas.filter((t) => t.notaId === n.id), ri = D.reuniones.filter((r) => r.notaId === n.id);
+    if (ti.length) L.push(`- Tareas dentro de esta nota: ${ti.map((t) => `[tarea:${t.id}] ${t.texto}`).join('; ')}`);
+    if (ri.length) L.push(`- Reuniones dentro de esta nota: ${ri.map((r) => `[reunion:${r.id}] ${r.titulo}`).join('; ')}`);
+    L.push('', '**Contenido:**', '', notaAMarkdown(n, refs) || '(vacía)', '', '---', '');
+  }
+
+  L.push(`## Tareas (${tareas.length})`, '');
+  for (const t of tareas) {
+    const nota = t.notaId && N(t.notaId), reu = t.reunionId && R(t.reunionId);
+    L.push(`### [tarea:${t.id}] ${t.texto}`, '', `- Estado: ${estadoT(t)}`, `- Grupo: ${gById(t.lista) || 'sin grupo'}`, `- Prioridad: ${t.prioridad === 'alta' ? 'alta' : 'normal'}`,
+      `- Fecha límite: ${fecha2(t.vence)}`, `- Aviso: ${t.aviso === -1 ? 'sin aviso' : t.aviso != null ? t.aviso + ' min antes' : 'el predeterminado'}${t.remindAt ? ' · programado para ' + legible(t.remindAt) : ''}`,
+      `- Creada: ${fecha2(t.creado)}`);
+    if (t.notaId) L.push(`- Pertenece a la nota: [nota:${t.notaId}] ${nota?.titulo || '(nota eliminada)'}`);
+    if (t.reunionId) L.push(`- Pendiente de la reunión: [reunion:${t.reunionId}] ${reu?.titulo || '(reunión eliminada)'}`);
+    if (t.notas) L.push(`- Notas de la tarea: ${t.notas.replace(/\n/g, ' / ')}`);
+    L.push('');
+  }
+
+  L.push(`## Reuniones (${reuniones.length})`, '');
+  for (const r of reuniones) {
+    const g = grupoReunion(r); const pend = D.tareas.filter((t) => t.reunionId === r.id);
+    L.push(`### [reunion:${r.id}] ${r.titulo}`, '', `- Inicio: ${fecha2(r.inicio)}`, `- Fin: ${fecha2(r.fin)}`, `- Estado: ${r.estado || 'confirmada'}${r.oculta ? ' (oculta por el usuario)' : ''}`,
+      `- Grupo${r.grupo === undefined && g ? ' (auto)' : ''}: ${g || 'sin grupo'}`,
+      `- Origen: ${r.fuente === 'gmail' ? 'invitación por correo' : r.fuente === 'calendario' ? 'Google Calendar' : 'creada a mano'}${r.cuentaCorreo ? ' (' + r.cuentaCorreo + ')' : ''}${r.editadoManual ? ' · editada por el usuario' : ''}`,
+      `- Organizador: ${r.organizador || '—'} · Mi respuesta: ${resp[r.miEstado] || r.miEstado || '—'}`, `- Lugar: ${r.lugar || '—'} · Videollamada: ${r.meet || '—'}`);
+    if (r.invitados?.length) L.push(`- Invitados (${r.invitados.length}): ${r.invitados.map((i) => `${i.nombre || i.email}${i.email && i.nombre !== i.email ? ' <' + i.email + '>' : ''} (${resp[i.estado] || i.estado || '?'})`).join('; ')}`);
+    if (r.notaId) L.push(`- Está dentro de la nota: [nota:${r.notaId}] ${N(r.notaId)?.titulo || '(nota eliminada)'}`);
+    if (pend.length) L.push(`- Pendientes: ${pend.map((t) => `${t.hecha ? '☑' : '☐'} [tarea:${t.id}] ${t.texto}`).join('; ')}`);
+    if (r.descripcion) L.push('', '**Descripción:**', '', r.descripcion);
+    if (r.notas) L.push('', '**Notas de la reunión:**', '', r.notas);
+    L.push('', '---', '');
+  }
+  dl(`mi-panel-agenda-${stamp}.md`, L.join('\n'), 'text/markdown');
+}

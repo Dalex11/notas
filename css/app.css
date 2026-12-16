@@ -468,3 +468,51 @@ body:has(.selbar) .fab { display: none; }
 .dav.debo { background: var(--bad-bg); color: var(--bad); }
 .dbar { display: block; height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; margin-top: 6px; max-width: 220px; }
 .dbar i { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
+.gsec-t { display: flex; align-items: center; gap: 8px; font-size: 1rem; margin: 18px 2px 10px; letter-spacing: .02em; }
+.gsec-t .gcount { min-width: 24px; height: 22px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); font-size: .78rem; display: grid; place-items: center; padding: 0 7px; }
+.note-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.nt-flash { animation: ntflash 2.4s ease-out; border-radius: 10px; }
+@keyframes ntflash { 0%, 30% { box-shadow: 0 0 0 3px var(--brand); background: var(--brand-50); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+/* ===== Resumen nuevo ===== */
+:root { --amber: #B45309; --amber-bg: #FEF3C7; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) { --amber: #FBBF24; --amber-bg: #2B2210; } }
+:root[data-theme="dark"] { --amber: #FBBF24; --amber-bg: #2B2210; }
+.tag.amber { background: var(--amber-bg); color: var(--amber); }
+.amber-t { color: var(--amber); }
+.res-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.res-grid > * { min-width: 0; }
+@media (min-width: 900px) { .res-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; } .res-side > .section:first-child { margin-top: 0; } }
+.res-main { display: grid; gap: 12px; align-content: start; }
+.hero-tienes { cursor: pointer; }
+.hero-tienes .val { font-size: 2.3rem; }
+.hero-warn { margin-top: 8px; background: rgba(255,255,255,.18); padding: 6px 10px; border-radius: 10px; }
+.chip-w { display: inline-block; background: #fff; color: var(--bad); font-weight: 800; font-size: .75rem; border-radius: 99px; padding: 2px 10px; margin: 4px 0; }
+.como-voy { border-left: 5px solid var(--line); }
+.como-voy.st-ok { border-left-color: var(--ok); } .como-voy.st-amber { border-left-color: var(--amber); } .como-voy.st-bad { border-left-color: var(--bad); }
+.cv-head { display: flex; gap: 10px; align-items: center; }
+.cv-head h3 { font-size: 1.2rem; }
+.cv-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--text-3); flex: none; }
+.st-ok .cv-dot { background: var(--ok); } .st-amber .cv-dot { background: var(--amber); } .st-bad .cv-dot { background: var(--bad); }
+.st-ok .cv-q { color: var(--ok); } .st-amber .cv-q { color: var(--amber); } .st-bad .cv-q { color: var(--bad); }
+.cv-d { margin: 8px 0 12px; color: var(--text-2); }
+.cv-rows { display: grid; gap: 2px; }
+.cv-r { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 6px 0; }
+.cv-r span small { display: block; color: var(--text-3); font-size: .78rem; }
+.cv-r.total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 10px; }
+.cv-r.total strong { font-size: 1.15rem; }
+.cv-save { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 6px; }
+.bar.neutral > i { background: var(--text-3); }
+.linkbtn { border: 0; background: none; color: var(--info); padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
+.pago-row.off .title, .pago-row.off .amt { color: var(--text-3); } .pago-row.off .amt { text-decoration: line-through; }
+.pago-row.paid .amt::before { content: "✓ "; color: var(--ok); }
+.muted-sec summary { color: var(--text-3); }
+.res-analisis { margin-top: 18px; }
+.res-analisis > summary { font-size: 1rem; }
+.sub-row { padding-left: 34px; min-height: 52px; background: var(--surface-2); }
+.avatar.sm { width: 32px; height: 32px; font-size: 1rem; }
+.acct { border-bottom: 1px solid var(--line); } .acct:last-child { border-bottom: 0; }
+.acct-act { display: flex; gap: 4px; padding: 2px 10px 8px 62px; flex-wrap: wrap; }
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+.chip-sub { font-size: .82rem; }
+.dbar.warnbar i { background: var(--amber); }

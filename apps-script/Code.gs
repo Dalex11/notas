@@ -22,7 +22,29 @@ const CONFIG = {
   CALENDARIO_DIAS: 60,                     // Cuántos días hacia adelante revisar
   NOTIFICADOR: false,
 
-  CUENTA_BANCO: 'Bancolombia',             // Nombre de la cuenta en la app donde se registran los movimientos
+  // Bancos que se leen. "cuenta" = nombre EXACTO de la cuenta en la app (Finanzas → Cuentas) donde se registra el movimiento.
+  // Puedes borrar los que no uses o agregar otros (remitentes = dominios o correos del banco).
+  BANCOS: [
+    { nombre: 'Bancolombia', cuenta: 'Bancolombia', remitentes: ['notificacionesbancolombia.com', 'bancolombia.com.co'] },
+    { nombre: 'Nequi', cuenta: 'Nequi', remitentes: ['nequi.com.co', 'nequi.co'] },
+    { nombre: 'Davivienda', cuenta: 'Davivienda', remitentes: ['davivienda.com'] },
+    { nombre: 'Daviplata', cuenta: 'Daviplata', remitentes: ['daviplata.com'] },
+    { nombre: 'Nu', cuenta: 'Nu', remitentes: ['nu.com.co', 'nubank.com.co'] },
+    { nombre: 'AV Villas', cuenta: 'AV Villas', remitentes: ['avvillas.com.co'] },
+    { nombre: 'Banco de Bogotá', cuenta: 'Banco de Bogotá', remitentes: ['bancodebogota.com.co'] },
+    { nombre: 'BBVA', cuenta: 'BBVA', remitentes: ['bbva.com.co', 'bbvanet.com.co'] },
+    { nombre: 'Banco de Occidente', cuenta: 'Banco de Occidente', remitentes: ['bancodeoccidente.com.co'] },
+    { nombre: 'Banco Popular', cuenta: 'Banco Popular', remitentes: ['bancopopular.com.co'] },
+    { nombre: 'Scotiabank Colpatria', cuenta: 'Scotiabank Colpatria', remitentes: ['scotiabankcolpatria.com'] },
+    { nombre: 'Banco Caja Social', cuenta: 'Banco Caja Social', remitentes: ['bancocajasocial.com'] },
+    { nombre: 'Falabella', cuenta: 'Falabella', remitentes: ['bancofalabella.com.co'] },
+    { nombre: 'Lulo Bank', cuenta: 'Lulo Bank', remitentes: ['lulobank.com'] },
+    { nombre: 'RappiPay', cuenta: 'RappiPay', remitentes: ['rappipay.co', 'rappicard.co'] },
+    { nombre: 'Itaú', cuenta: 'Itaú', remitentes: ['itau.co'] }
+  ],
+  // Opcional: últimos 4 dígitos de una cuenta o tarjeta → cuenta de la app (útil para separar la tarjeta de crédito de la de ahorros)
+  // Ejemplo: { '4261': 'Bancolombia', '3958': 'Bancolombia', '1234': 'Tarjeta Bancolombia' }
+  CUENTAS_POR_NUMERO: {},
   RECORDATORIO_REUNION_MIN: 15,            // Aviso por defecto antes de cada reunión
   ZONA: 'America/Bogota',
   DIAS_ATRAS: 3,                           // Cuántos días hacia atrás revisar (correos que no se hayan procesado)
@@ -76,24 +98,86 @@ function hilosNuevos_(clave, consulta) {
 }
 
 function leerBanco_() {
-  const r = hilosNuevos_('banco', 'in:anywhere from:(notificacionesbancolombia.com) newer_than:' + CONFIG.DIAS_ATRAS + 'd');
+  const doms = []; CONFIG.BANCOS.forEach(function (b) { b.remitentes.forEach(function (d) { doms.push(d); }); });
+  const r = hilosNuevos_('banco', 'in:anywhere from:(' + doms.join(' OR ') + ') newer_than:' + CONFIG.DIAS_ATRAS + 'd');
   r.hilos.forEach(function (th) {
     th.getMessages().forEach(function (msg) {
       const id = msg.getId();
       if (yaProcesado_(id)) return;
+      const de = String(msg.getFrom() || '').toLowerCase();
+      const banco = CONFIG.BANCOS.filter(function (b) { return b.remitentes.some(function (d) { return de.indexOf(d.toLowerCase()) >= 0; }); })[0];
+      if (!banco) { marcarProcesado_(id); return; }
       const texto = msg.getPlainBody() || msg.getBody().replace(/<[^>]+>/g, ' ');
-      const mov = parseBancolombia(texto, msg.getDate().getTime());
-      if (mov) {
-        const doc = {
+      const res = leerAlerta(texto, banco.nombre, msg.getDate().getTime(), msg.getSubject());
+      if (res && res.mov) {
+        const mov = res.mov;
+        const cuenta = (mov.ultimos && CONFIG.CUENTAS_POR_NUMERO[mov.ultimos]) || banco.cuenta || banco.nombre;
+        crearDoc_('movimientos', 'gm_' + id, {
           fecha: mov.fecha, tipo: mov.tipo, monto: mov.monto, concepto: mov.concepto,
-          cuenta: CONFIG.CUENTA_BANCO, categoria: '', fuente: 'gmail', revisar: true, creado: Date.now()
-        };
-        crearDoc_('movimientos', 'gm_' + id, doc);
+          cuenta: cuenta, categoria: '', fuente: 'gmail', banco: banco.nombre, revisar: true, creado: Date.now()
+        });
+      } else if (res && res.dudoso) {
+        // Parece un movimiento pero no se pudo leer: queda en la app para registrarlo a mano y para mejorar el lector
+        crearDoc_('noLeidos', 'nl_' + id, { banco: banco.nombre, cuenta: banco.cuenta || banco.nombre, asunto: msg.getSubject() || '', fecha: msg.getDate().getTime(), extracto: res.extracto, creado: Date.now() });
       }
       marcarProcesado_(id);
     });
   });
   r.listo();
+}
+
+/**
+ * Lee la alerta de cualquier banco. Devuelve { mov } si encontró un movimiento, { dudoso, extracto } si parece
+ * un movimiento pero no lo entendió, o null si es publicidad / códigos / avisos sin plata.
+ */
+function leerAlerta(texto, banco, fechaCorreo, asunto) {
+  if (banco === 'Bancolombia') { const m = parseBancolombia(texto, fechaCorreo); if (m) return { mov: m }; }
+  const plano = String(texto).replace(/https?:\/\/\S+/g, ' ').replace(/\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/c[oó]digo (de )?(verificaci|seguridad|otp)|clave din[aá]mica|token|inicio de sesi[oó]n|ingreso a (tu|su) (app|banca)|actualiza(r)? (tus|sus) datos/i.test(plano) && !/\$\s?[\d.,]+\d/.test(plano)) return null;
+  const mov = parseGenerico(plano, banco, fechaCorreo);
+  if (mov) return { mov: mov };
+  // ¿Parecía un movimiento? (habla de plata + palabras de transacción)
+  if (/\$\s?[\d.,]+\d|COP\s?[\d.,]+\d/i.test(plano) && /compra|pag|transfer|retir|recib|abono|consign|d[eé]bito|cargo|envi|movimiento|transacci/i.test(plano + ' ' + asunto)) {
+    const i = plano.search(/\$\s?[\d.,]+\d|COP\s?[\d.,]+\d/i);
+    return { dudoso: true, extracto: plano.slice(Math.max(0, i - 220), i + 280) };
+  }
+  return null;
+}
+
+/** Lector genérico para alertas de bancos colombianos (Davivienda, Nu, Nequi, AV Villas, BBVA, etc.) */
+function parseGenerico(plano, banco, fechaCorreo) {
+  if (/rechazad|declinad|no (fue|pudo ser) (aprobad|exitos)|fallid|no se pudo|intento de compra/i.test(plano)) return null;
+  // Busca la frase que tiene el monto y palabras de transacción
+  const frases = plano.split(/(?<=[.!])\s+(?=[A-ZÁÉÍÓÚÑ¡¿])/);
+  const re$ = /(?:\$|COP|COL\$)\s?([\d][\d.,]*\d)/i;
+  const KW_ING = /recib|te (enviaron|lleg|consignaron|abonaron|transfirieron)|abono|consignaci[oó]n|dep[oó]sito|ingres(o|ó)|reintegro|devoluci|reverso|te pagaron|entr[oó] plata/i;
+  const KW_GAS = /compr|pagaste|pago (de|a|en|por)|realiz(aste|ó)? un pago|retir|transferiste|enviaste|env[ií]o de|d[eé]bito|cargo|avance|cobro|se (debit|descont)/i;
+  let f = frases.filter(function (x) { return re$.test(x) && (KW_ING.test(x) || KW_GAS.test(x)); })[0];
+  if (!f) return null;
+  const monto = parseMonto(f.match(re$)[1]); if (!monto) return null;
+  // El tipo: lo que pase primero en la frase manda ("Recibiste una transferencia" vs "Transferiste")
+  const iI = f.search(KW_ING), iG = f.search(KW_GAS);
+  const tipo = iI >= 0 && (iG < 0 || iI < iG) ? 'ingreso' : 'gasto';
+  const limpiar = function (x) { return tituloBonito_(String(x).replace(/\s+(con|desde|por|el|la|a las|en tu|en su|de tu|de su|con tu|con su)\b.*$/i, '').replace(/[.,;:*]+$/, '').trim()).slice(0, 60); };
+  let concepto = '', m;
+  if (tipo === 'gasto') {
+    if ((m = f.match(/(?:compra|compraste|pagaste|pago)[^$]*?\$\s?[\d.,]+\d\s+(?:en|a)\s+([A-Za-zÁÉÍÓÚÑáéíóúñ0-9*&'.\- ]{3,50})/i)) || (m = f.match(/\ben\s+([A-ZÁÉÍÓÚÑ0-9*&'.\- ]{3,50})/))) concepto = 'Compra en ' + limpiar(m[1]);
+    else if ((m = f.match(/(?:transferiste|enviaste|env[ií]o)[^$]*?(?:\$\s?[\d.,]+\d)?[^.]*?\ba\s+([A-Za-zÁÉÍÓÚÑáéíóúñ][A-Za-zÁÉÍÓÚÑáéíóúñ .]{2,40}|\*?\d{3,})/i))) concepto = 'Envío a ' + limpiar(m[1]);
+    else if (/retir/i.test(f)) concepto = 'Retiro de efectivo';
+    else if (/avance/i.test(f)) concepto = 'Avance';
+    else concepto = 'Pago ' + banco;
+  } else {
+    if ((m = f.match(/\bde\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ .]{2,45})/))) concepto = 'De ' + limpiar(m[1]);
+    else concepto = 'Ingreso ' + banco;
+  }
+  // Fecha: 30/11/2026, 2026/11/30, 2026-11-30 o 30-11-26; hora 12:55
+  let fecha = fechaCorreo, d;
+  const h = f.match(/(\d{1,2}):(\d{2})/);
+  if ((d = f.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/))) fecha = bogotaMs_(+d[1], +d[2], +d[3], h ? +h[1] : 12, h ? +h[2] : 0);
+  else if ((d = f.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/))) { let y = +d[3]; if (y < 100) y += 2000; fecha = bogotaMs_(y, +d[2], +d[1], h ? +h[1] : 12, h ? +h[2] : 0); }
+  if (Math.abs(fecha - fechaCorreo) > 3 * 864e5) fecha = fechaCorreo;
+  const ult = (f.match(/(?:\*|terminad[ao] en|finalizad[ao] en|final)\s?(\d{4})\b/i) || [])[1];
+  return { tipo: tipo, monto: monto, concepto: concepto || ('Movimiento ' + banco), fecha: fecha, ultimos: ult || '' };
 }
 
 /**
@@ -133,7 +217,8 @@ function parseBancolombia(textoCompleto, fechaCorreo) {
     fecha = bogotaMs_(y, +d[2], +d[1], h ? +h[1] : 12, h ? +h[2] : 0);
     if (Math.abs(fecha - fechaCorreo) > 3 * 864e5) fecha = fechaCorreo; // por si el banco mezcla día/mes
   }
-  return { tipo: tipo, monto: monto, concepto: concepto, fecha: fecha };
+  const ult = (t.match(/\*(\d{4})\b/) || [])[1] || '';
+  return { tipo: tipo, monto: monto, concepto: concepto, fecha: fecha, ultimos: ult };
 }
 
 /** "$16.426,00" | "$33,500.00" | "$3,085,500.00" | "16426" → número */
@@ -540,4 +625,4 @@ function probarConexion() {
 }
 
 // Para pruebas fuera de Apps Script (Node)
-if (typeof module !== 'undefined') module.exports = { parseBancolombia: parseBancolombia, parseIcs: parseIcs, parseMonto: parseMonto, eventoApi_: eventoApi_, CONFIG: CONFIG };
+if (typeof module !== 'undefined') module.exports = { leerAlerta: leerAlerta, parseGenerico: parseGenerico, parseBancolombia: parseBancolombia, parseIcs: parseIcs, parseMonto: parseMonto, eventoApi_: eventoApi_, CONFIG: CONFIG };

@@ -150,3 +150,12 @@ firestore.rules                           → reglas de seguridad
 - Si un correo de Bancolombia tiene un formato nuevo y no se reconoce, no se pierde nada: simplemente no se registra. Avísame con el texto y ajustamos `parseBancolombia`.
 - Los movimientos del correo se registran en la cuenta "Bancolombia" (`CUENTA_BANCO`). Si una transferencia fue a tu propia cuenta Nequi, márcala como **"Fue entre mis cuentas"** para que no cuente como gasto.
 - Para no gastar lecturas de la base de datos, la app carga los últimos 13 meses. En Movimientos puedes **cargar los más antiguos** cuando los necesites.
+
+## Novedades (diciembre 16)
+
+- **Bancos:** `Code.gs` lee alertas de Bancolombia, Nequi, Davivienda, Daviplata, Nu, AV Villas, Banco de Bogotá, BBVA, Occidente, Popular, Colpatria, Caja Social, Falabella, Lulo, RappiPay e Itaú (lista `BANCOS` en CONFIG). El campo `cuenta` de cada banco debe llamarse igual que la cuenta en la app. Si tienes varias cuentas en un mismo banco, usa `CUENTAS_POR_NUMERO` (últimos 4 dígitos → nombre de la cuenta). Los correos que no se pueden leer bien llegan a Resumen como "movimientos por revisar".
+- **Cuentas:** bancos, bolsillos (cajitas) dentro de cada banco, efectivo (fijo) y tarjetas de crédito con día de corte, día de pago, cupo y cuotas.
+- **Resumen:** saldo total entre cuentas, "¿Cómo voy este mes?", próximos pagos. Los sueldos esperados se configuran en Ajustes → Sueldos e ingresos esperados.
+- **Exportar para IA:** Ajustes → Datos → "Agenda para una IA (.md)" o "(.json)".
+- **Modo demo:** solo con `?demo=1` al final de la dirección. Sin conexión ya no muestra datos de ejemplo.
+- **Diseño:** `css/tema-magno.css` (se puede quitar borrando su línea en `index.html`).

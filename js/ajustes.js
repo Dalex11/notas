@@ -2,7 +2,7 @@
 import { store, saveAjustes, signOut, getFirebase, update, DEL } from './store.js';
 import { esc, money, toast, openSheet, parseMonto, moneyInput, relTime, confirmSheet, $, $$ } from './ui.js';
 import { notifState, askNotifications, testPush, iosNeedsInstall, pushEnabledHere, isStandalone } from './notify.js';
-import { importSheet, exportar } from './importar.js';
+import { importSheet, exportar, exportarAgendaIA } from './importar.js';
 import { categoriasSheet } from './editar.js';
 import { gruposSheet, grupos } from './grupos.js';
 
@@ -41,13 +41,14 @@ export async function viewAjustes(main) {
   </div>
 
   <div class="section"><h2>Agenda</h2></div>
-  <div class="list"><button class="row" id="grps"><span class="avatar">📁</span><span class="grow"><span class="title">Grupos de tareas</span>
+  <div class="list"><button class="row" id="grps"><span class="avatar">📁</span><span class="grow"><span class="title">Grupos (tareas, notas y reuniones)</span>
     <span class="sub">${grupos().map((g) => `<i class="gdot" style="background:${g.color}"></i>${esc(g.nombre)}`).join(' &nbsp;')}</span></span></button></div>
 
   <div class="section"><h2>Finanzas</h2></div>
   <div class="list">
+    <button class="row" id="ingEsp"><span class="avatar">💼</span><span class="grow"><span class="title">Sueldos e ingresos esperados</span><span class="sub">${(store.ajustes.ingresosFijos || []).length ? (store.ajustes.ingresosFijos || []).map((i) => esc(i.nombre) + ' · día ' + i.dia).join(', ') : 'Para saber si te alcanza antes de que llegue la plata'}</span></span></button>
     <button class="row" id="meta"><span class="avatar">🐷</span><span class="grow"><span class="title">Meta de ahorro mensual</span><span class="sub">Se descuenta de lo disponible para gastar</span></span><span class="amt num">${money(a.metaAhorro)}</span></button>
-    <a class="row" href="#/fin/cuentas"><span class="avatar">🏦</span><span class="grow"><span class="title">Cuentas y saldos</span><span class="sub">${esc(a.cuentas.map((c) => c.nombre).join(', '))}</span></span></a>
+    <a class="row" href="#/fin/cuentas"><span class="avatar">🏦</span><span class="grow"><span class="title">Cuentas y saldos</span><span class="sub">${esc(a.cuentas.filter((c) => !c.archivada).map((c) => c.nombre).join(', '))}</span></span></a>
     <button class="row" id="cats"><span class="avatar">🏷️</span><span class="grow"><span class="title">Categorías</span><span class="sub">${a.categorias.length} categorías</span></span></button>
   </div>
 
@@ -55,6 +56,8 @@ export async function viewAjustes(main) {
   <div class="list">
     <button class="row" id="imp"><span class="avatar">📥</span><span class="grow"><span class="title">Importar desde Excel</span><span class="sub">Trae tu historial de Finanzas.xlsx</span></span></button>
     <button class="row" id="csv"><span class="avatar">📄</span><span class="grow"><span class="title">Descargar movimientos (CSV)</span><span class="sub">Se abre en Excel o Google Sheets</span></span></button>
+    <button class="row" id="iaMd"><span class="avatar">🤖</span><span class="grow"><span class="title">Agenda para una IA (.md)</span><span class="sub">Notas, tareas y reuniones con todos sus datos, grupos y relaciones</span></span></button>
+    <button class="row" id="iaJson"><span class="avatar">🧩</span><span class="grow"><span class="title">Agenda en datos (.json)</span><span class="sub">Lo mismo, en formato estructurado</span></span></button>
     <button class="row" id="json"><span class="avatar">💾</span><span class="grow"><span class="title">Copia de seguridad (JSON)</span><span class="sub">Todo: finanzas, tareas, notas y reuniones</span></span></button>
   </div>
 
@@ -88,11 +91,14 @@ export async function viewAjustes(main) {
     toast('Guardado: se aplicó a tus tareas pendientes');
   };
   $('#meta', main).onclick = metaSheet;
+  $('#ingEsp', main).onclick = () => import('./resumen.js').then((r) => r.ingresosSheet());
   $('#cats', main).onclick = catsSheet;
   $('#grps', main).onclick = () => gruposSheet();
   $('#imp', main).onclick = importSheet;
   $('#csv', main).onclick = () => exportar('csv');
   $('#json', main).onclick = () => exportar('json');
+  $('#iaMd', main).onclick = () => exportarAgendaIA('md').then(() => toast('Archivo descargado'));
+  $('#iaJson', main).onclick = () => exportarAgendaIA('json').then(() => toast('Archivo descargado'));
   $('#inst', main)?.addEventListener('click', async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; viewAjustes(main); });
   $$('[data-theme]', main).forEach((b) => b.onclick = () => { localStorage.setItem('mipanel:tema', b.dataset.theme); applyTheme(); viewAjustes(main); });
 
